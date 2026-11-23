@@ -4790,13 +4790,63 @@ class Floor7Test(unittest.TestCase):
     measured by distance, walked at 5 km/h (3 mph). Threat 0 is an empty tube
     that runs about half the floor, 1 a puzzle gate, 2 ordinary mobs on a hike,
     3 a corridor of elites, 4 mobs and a lot of traps, 5 to 9 a boss from
-    borough up, whose corridor reopens when the boss or the party is dead.
+    neighborhood up to the floor's own, whose corridor reopens when the boss or
+    the party is dead. Bosses climb row by row: the chute and the first rows
+    neighborhood or borough, the middle borough to county, the last city to the
+    floor's own; a row repeats a tier only once it has used every one it can.
     Tubes are one way and their labels plain; the lower the threat, the fewer
     parties a tube takes. Mobs and bosses are Floors 1 and 2's."""
 
     SIZES = {"small": (3, 5, 6), "medium": (5, 7, 9), "large": (7, 9, 12)}
     USES = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
-    TIERS = {5: "borough", 6: "city", 7: "county", 8: "state", 9: "country"}
+    TIERS = {5: "neighborhood", 6: "borough", 7: "city", 8: "county", 9: "floor"}
+    # The boss corridors a row may hold, by its stage of the course: the chute
+    # and row 1 always the first, then the course in thirds.
+    STAGES = ([5, 6], [6, 7, 8], [7, 8, 9])
+
+    def _stage(self, leg, times):
+        return self.STAGES[0 if leg < 2 else min(2, leg * 3 // times)]
+
+    def _stage_words(self, levels):
+        names = [self.TIERS[lv] for lv in levels]
+        return f"Lv {levels[0]}\u2013{levels[-1]} ({', '.join(names[:-1])} or {names[-1]})"
+
+    def test_bosses_climb_row_by_row(self):
+        """No city boss or above in the chute or row 1, and no neighborhood boss
+        past the first third. A row repeats a tier only once it has used every
+        one it can hold, and no hub offers the same tier twice."""
+        seen = set()
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            for row in self._rows(fl):
+                leg = row[0].leg
+                allowed = self._stage(leg, fl.times)
+                self.assertEqual(mg.boss_stage(leg, fl.times), allowed, f"{where} row {leg}")
+                levels = []
+                for h in row:
+                    mine = [t.threat for t in h.tubes if t.boss]
+                    self.assertEqual(len(mine), len(set(mine)), f"{where} {h.label}: a tier twice")
+                    levels += mine
+                tiers = {self.TIERS[lv] for lv in levels}
+                self.assertTrue(set(levels) <= set(allowed), f"{where} row {leg}: {levels}")
+                if leg < 2:
+                    self.assertFalse(tiers & {"city", "county", "floor"}, f"{where} row {leg}")
+                if allowed != self.STAGES[0]:
+                    self.assertNotIn("neighborhood", tiers, f"{where} row {leg}")
+                counts = collections.Counter(levels)
+                self.assertLessEqual(max(counts.values()) - min(counts[lv] for lv in allowed), 1,
+                                     f"{where} row {leg}: a tier came round again too soon: {levels}")
+                if leg:
+                    self.assertIn(f"### Row {leg}\n\nBoss corridors in this row: "
+                                  f"{self._stage_words(allowed)}.", md, where)
+                seen |= tiers
+            self.assertIn("Boss corridors climb with the course: Lv 5\u20136 (neighborhood or borough) ",
+                          md, where)
+        self.assertEqual(seen, set(self.TIERS.values()), "every tier comes up")
+        self.assertEqual(mg.boss_stages_text(9).split(": ", 1)[1].split(". ")[0],
+                         "Lv 5\u20136 (neighborhood or borough) from the chute to row 2; Lv 6\u20138 "
+                         "(borough, city or county) in rows 3 to 5; Lv 7\u20139 (city, county or "
+                         "floor) in rows 6 to 8")
 
     @classmethod
     def setUpClass(cls):
@@ -5067,7 +5117,8 @@ class Floor7Test(unittest.TestCase):
         self.assertIn("## Threat Levels", md)
         for level, uses in self.USES.items():
             self.assertTrue(re.search(rf"^\| {level} \| .+ \| {uses} \|$", md, re.M), level)
-        self.assertIn("| 5\u20139 | A boss, by tier: 5 borough, 6 city, 7 county, 8 state, 9 country.", md)
+        self.assertIn("| 5\u20139 | A boss, by tier: 5 neighborhood, 6 borough, 7 city, 8 county, "
+                      "9 floor.", md)
 
 
 class ShopsTest(unittest.TestCase):

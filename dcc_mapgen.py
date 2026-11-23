@@ -6933,9 +6933,14 @@ def render6_svg(fl: Floor6) -> str:
 FLOOR7_CFG = {
     "mob_band": (45, 65),               # what a tube's ordinary mobs run
     "elite_bonus": 8,                   # an elite corridor's mobs, over the band
-    # A boss corridor's boss, by its threat level: the tiers from borough up.
-    "boss_tier": {5: "borough", 6: "city", 7: "county", 8: "state", 9: "country"},
-    "boss_level": {"borough": 70, "city": 78, "county": 85, "state": 92, "country": 99},
+    # A boss corridor's boss, by its threat level: neighborhood up to the
+    # floor's own.
+    "boss_tier": {5: "neighborhood", 6: "borough", 7: "city", 8: "county", 9: "floor"},
+    "boss_level": {"neighborhood": 66, "borough": 70, "city": 78, "county": 85, "floor": 99},
+    # The boss corridors a row may hold, by its stage of the course: the chute
+    # and the first rows neighborhood and borough, the middle borough to county,
+    # the last rows city to the floor's own. See boss_stage.
+    "boss_stages": [[5, 6], [6, 7, 8], [7, 8, 9]],
     "pace_kmh": 5,                      # walking pace: 5 km/h, 3 mph
     # How far a tube runs, as a share of the floor's walking distance (the
     # countdown at pace), by threat level: a zero tube about half the floor, a
@@ -6957,8 +6962,6 @@ FLOOR7_CFG = {
 SIZE7_CFG = {"small": {"choices": 3, "times": 5, "days": 6, "hubs": 3},
              "medium": {"choices": 5, "times": 7, "days": 9, "hubs": 3},
              "large": {"choices": 7, "times": 9, "days": 12, "hubs": 4}}
-# Which boss corridors a hub leans to: borough most often, country rarely.
-BOSS_LEVEL_WEIGHTS = {5: 5, 6: 4, 7: 3, 8: 2, 9: 1}
 
 
 @dataclass
@@ -7049,7 +7052,7 @@ class Generator7:
         tier = self.cfg["boss_tier"][level]
         adj, noun = mob_words(self.rng, 1)
         name = self.namer.name(noun)
-        lo, hi = {"borough": (15, 30), "city": (30, 60)}.get(tier, (60, 100))
+        lo, hi = {"neighborhood": (8, 15), "borough": (15, 30), "city": (30, 60)}.get(tier, (60, 100))
         for _ in range(200):
             sz = self.rng.randint(lo, hi)
             form = self.rng.choice(BOSS_FORMS).format(
@@ -7068,15 +7071,43 @@ class Generator7:
         bonus = self.cfg["elite_bonus"] if elite else 0
         return (a + bonus, b + bonus)
 
-    def levels(self) -> List[int]:
+    def bosses_per_hub(self) -> int:
+        return 1 if self.sc["choices"] < 7 else 2
+
+    def deal_bosses(self, leg: int, hubs: int) -> List[List[int]]:
+        """The boss corridors of one row, hub by hub, as threat levels: from the
+        ones the row's stage of the course allows (boss_stage), dealt so the row
+        repeats a tier only once it has used every one it can hold, and no hub
+        offers the same tier twice."""
+        allowed = boss_stage(leg, self.sc["times"])
+        pile, out = [], []
+        for _ in range(hubs):
+            mine = []
+            for _ in range(self.bosses_per_hub()):
+                if not pile:
+                    pile = list(allowed)
+                    self.rng.shuffle(pile)
+                pick = next((x for x in reversed(pile) if x not in mine), None)
+                if pick is None:              # the rest of the deal is this hub's already
+                    fresh = list(allowed)
+                    self.rng.shuffle(fresh)
+                    pile = fresh + pile
+                    pick = next((x for x in reversed(pile) if x not in mine), pile[-1])
+                pile.reverse()
+                pile.remove(pick)             # the last of it, the one picked
+                pile.reverse()
+                mine.append(pick)
+            out.append(mine)
+        return out
+
+    def levels(self, bosses: List[int]) -> List[int]:
         """The threat levels of one hub's tubes, slowest first: a slow tube, a
-        fight and a boss corridor at the least, and more of each as the size
-        allows, so every hub is the same choice -- the long way, the fight, or
-        the boss. The slowest is usually a zero tube."""
+        fight and a boss corridor (dealt for its row) at the least, and more of
+        each as the size allows, so every hub is the same choice -- the long
+        way, the fight, or the boss. The slowest is usually a zero tube."""
         n = self.sc["choices"]
-        bosses = 1 if n < 7 else 2
-        fights = min(2, (n - bosses) // 2)
-        slow = n - bosses - fights
+        fights = min(2, (n - len(bosses)) // 2)
+        slow = n - len(bosses) - fights
         out = []
         pool = [0, 1, 2]
         first = 0 if self.rng.random() < self.cfg["zero_tube_chance"] else self.rng.choice([1, 2])
@@ -7093,12 +7124,7 @@ class Generator7:
             if pick in pool:
                 pool.remove(pick)
             out.append(pick)
-        pool = list(BOSS_LEVEL_WEIGHTS)
-        for _ in range(bosses):
-            pick = self.rng.choices(pool, weights=[BOSS_LEVEL_WEIGHTS[p] for p in pool])[0]
-            pool.remove(pick)
-            out.append(pick)
-        return sorted(out)
+        return sorted(out + list(bosses))
 
     def make_tube(self, level: int, to: str) -> Tube:
         lo, hi = self.cfg["share"][level if level < 5 else "boss"]
@@ -7137,18 +7163,57 @@ class Generator7:
             rows.append(row)
         for leg, row in enumerate(rows):
             ahead = [h.label for h in rows[leg + 1]] if leg + 1 < len(rows) else ["Exit"]
-            for hub in row:
+            for hub, bosses in zip(row, self.deal_bosses(leg, len(row))):
                 # Every tube out comes out in a different hub ahead while there
                 # are hubs to spare, so every hub ahead is reachable from every
                 # hub behind; then the tubes are dealt their threats, slowest
                 # first.
                 order = self.rng.sample(ahead, len(ahead))
                 dests = [order[i % len(order)] for i in range(n)]
-                hub.tubes = [self.make_tube(level, to) for level, to in zip(self.levels(), dests)]
+                hub.tubes = [self.make_tube(level, to) for level, to in zip(self.levels(bosses), dests)]
         position = self.rng.choices(["front", "middle", "back"], weights=[1, 2, 1])[0]
         return Floor7(size=self.size, name="The Great Race", days=self.days, choices=n, times=times,
                       position=position, hubs=[h for row in rows for h in row],
                       achievements=[list(a) for a in ACHIEVEMENTS7], seed=self.seed)
+
+
+def boss_stage(leg: int, times: int) -> List[int]:
+    """The boss corridors' threat levels a row of the course may hold. The
+    course runs in thirds -- the first neighborhood and borough, the middle
+    borough to county, the last city to the floor's own -- and the chute and
+    row 1 are always in the first."""
+    stages = FLOOR7_CFG["boss_stages"]
+    stage = 0 if leg < 2 else min(len(stages) - 1, leg * len(stages) // max(1, times))
+    return list(stages[stage])
+
+
+def boss_stage_words(levels: List[int]) -> str:
+    """ "Lv 6–8 (borough, city or county)" """
+    tiers = [FLOOR7_CFG["boss_tier"][lv] for lv in levels]
+    return (f"Lv {levels[0]}–{levels[-1]} ({', '.join(tiers[:-1])} or {tiers[-1]})"
+            if len(levels) > 1 else f"Lv {levels[0]} ({tiers[0]})")
+
+
+def boss_stages_text(times: int) -> str:
+    """How the boss corridors climb along a course of so many rows."""
+    spans = []
+    for leg in range(times):
+        levels = boss_stage(leg, times)
+        if spans and spans[-1][0] == levels:
+            spans[-1][2] = leg
+        else:
+            spans.append([levels, leg, leg])
+
+    def rows(a, b):
+        if a == 0:
+            return "in the chute" if b == 0 else ("in the chute and row 1" if b == 1
+                                                  else f"from the chute to row {b}")
+        return f"in row {a}" if a == b else (f"in rows {a} and {b}" if b == a + 1
+                                             else f"in rows {a} to {b}")
+    said = "; ".join(f"{boss_stage_words(levels)} {rows(a, b)}" for levels, a, b in spans)
+    return (f"Boss corridors climb with the course: {said}. A row's boss corridors repeat a tier "
+            f"only once they've used every one the row can hold, and no hub offers the same tier "
+            f"twice.")
 
 
 def tube_closed(fl: Floor7, hub: Hub, t: Tube) -> bool:
@@ -7309,6 +7374,8 @@ def render7(fl: Floor7) -> str:
     o.append(f"| 5–9 | A boss, by tier: {tiers}. | short: the fight | one party at a time; it "
              f"reopens when the boss or the party is dead, and the boss respawns |")
     o.append("")
+    o.append(boss_stages_text(fl.times))
+    o.append("")
     o.append("## The Course")
     o.append("")
     odds = c["pitstop"]
@@ -7329,6 +7396,8 @@ def render7(fl: Floor7) -> str:
                 o.append(f"- {note}")
         else:
             o.append(f"### Row {leg}")
+            o.append("")
+            o.append(f"Boss corridors in this row: {boss_stage_words(boss_stage(leg, fl.times))}.")
             o.append("")
         for h in rows[leg]:
             if leg:
