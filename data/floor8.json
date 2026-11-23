@@ -812,5 +812,47 @@
   "Hoarding flags; they have more than twenty.",
   "Camped on the far stairwell already.",
   "Following your squad. Not subtly."
+ ],
+ "BLOCKER_SQUADS": [
+  "Plus Ones",
+  "The Fine Print",
+  "Exact Change",
+  "No Vacancy",
+  "Return to Sender",
+  "Out of Office",
+  "Lost and Found",
+  "The Back Row",
+  "Grace Period",
+  "The Waiting List",
+  "Do Not Disturb",
+  "Terms and Conditions"
+ ],
+ "BLOCKER_LOGOS": [
+  "a bent spoon",
+  "a padlock with no key",
+  "a rubber duck",
+  "a folded map",
+  "an upturned crown",
+  "a stopped clock",
+  "a chipped mug",
+  "a die showing a one"
+ ],
+ "BLOCKER_TACTICS": [
+  "Dug in at the door, holding every card they have for your first summon.",
+  "Offers to step aside for one of your totems. Means it, mostly.",
+  "Spread out along the last stretch, calling ahead the moment they see you.",
+  "Spent the night drilling in a practice arena, and their cooldowns haven't come back.",
+  "Built a barricade across the door out of whatever the street had lying around.",
+  "Sleeping in shifts. Whoever is awake holds the flags.",
+  "Want the duel more than the door: they'll take any challenge you offer, one totem at a time.",
+  "Saving their mystic cards for your squad leader.",
+  "Two of them are badly hurt, and they want this over fast.",
+  "Waiting inside the stairwell's entrance hall. You won't see them until you're at the door.",
+  "Out to steal your totems, not to kill you. They'll settle for either.",
+  "Have their longest-lasting totem summoned before you're in sight.",
+  "Haven't slept since Phase 2 and are making mistakes.",
+  "Talk the whole way in, and lie about how many of them there are.",
+  "Holding one Mythic totem back until you're at the door.",
+  "Will let one of your crawlers through if the rest stay. Squads are unbreakable, and they know it."
  ]
 }

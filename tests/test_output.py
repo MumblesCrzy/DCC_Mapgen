@@ -1074,6 +1074,10 @@ class MapClickTest(unittest.TestCase):
                     dm = next(k for k, d in enumerate(fl.deckmasters) if d.number == z.deckmasters[0])
                     wanted.append((lambda t, x, y, w=z.deckmasters, c=wedge: t == "DM " + ",".join(f"#{d}" for d in w)
                                    and c.contains(x, y), ("deckmasters", dm)))
+            if fl.race_home:
+                wanted.append((lambda t, x, y: t == "DROP", ("race_home",)))
+                wanted.append((lambda t, x, y: t.startswith("Phase 3: DROP is where you land"),
+                               ("race_home",)))
             self._picks(res, "", wanted, where)
             self.assertIsNone(mg.hit_at(hits, 500, 500), "the start in the middle is no zone")
 
@@ -4413,6 +4417,166 @@ class CardRarityTest(unittest.TestCase):
         self.assertEqual([r.totems for r in back.floor.rivals], keep, "a rival keeps its totems")
         for z in back.floor.zones:
             self.assertFalse({"mob", "totem"} & set(vars(z)))
+
+
+class RaceHomeTest(unittest.TestCase):
+    """Floor 8's Phase 3, the race home, with its rules written out here: the
+    countdown's last four days, from midnight on December 26th. Fewer than half
+    the region's squads have their key; each is dropped at a random point in the
+    region and races home to the stairwell by its own start, which the key opens
+    for it alone. Every other squad is a blocker, placed at a key-holder's door:
+    as many to a door as there are blockers to key-holders. A blocking squad
+    holds six totems, Common to Mythic, and a rival squad with a key races home
+    rather than blocking."""
+
+    RARITIES = ["Common", "Uncommon", "Rare", "Very Rare", "Mythic", "Legendary", "Unique"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.floors = {(size, seed): mg.generate(8, size, seed, images=False)
+                      for size in ("small", "medium", "large") for seed in range(1, 9)}
+
+    @staticmethod
+    def _split(totem):
+        name, rarity = totem.rsplit(" [", 1)
+        return name, rarity.rstrip("]")
+
+    def test_the_last_four_days(self):
+        for res in self.floors.values():
+            fl, md = res.floor, res.markdown
+            self.assertEqual(fl.race_home.days, 4)
+            self.assertEqual(mg.floor8_phases(fl), {1: (1, 14), 2: (15, 17), 3: (18, 21)})
+            self.assertIn("- **Countdown:** 21 days. Phase 1 runs days 1\u201314, Phase 2 days "
+                          "15\u201317 and Phase 3 days 18\u201321.", md)
+            self.assertIn("## Phase 3 \u2014 The Race Home\n\nDays 18\u201321, from midnight on "
+                          "December 26th until the floor collapses.", md)
+            self.assertIn("Phase 3 starts at midnight on December 26th and runs the countdown's "
+                          "last 4 days.", md)
+            # After Phase 2, before the rival squads it talks about.
+            self.assertLess(md.index("## Phase 2"), md.index("## Phase 3"))
+            self.assertLess(md.index("## Phase 3"), md.index("## Rival Squads"))
+        # A countdown set shorter squeezes the first two phases, never the last.
+        short = mg.generate(8, "small", 1, days=10, images=False)
+        self.assertEqual(mg.floor8_phases(short.floor), {1: (1, 5), 2: (6, 6), 3: (7, 10)})
+        self.assertIn("Phase 1 runs days 1\u20135, Phase 2 day 6 and Phase 3 days 7\u201310.",
+                      short.markdown)
+
+    def test_fewer_than_half_have_a_key(self):
+        for (size, seed), res in self.floors.items():
+            fl, rh, md, where = res.floor, res.floor.race_home, res.markdown, f"{size} seed {seed}"
+            self.assertTrue(1 <= rh.key_holders < fl.squads / 2, where)
+            self.assertTrue(0.24 <= rh.key_holders / fl.squads <= 0.46, where)
+            blockers = fl.squads - rh.key_holders
+            lo, hi = blockers // rh.key_holders, math.ceil(blockers / rh.key_holders)
+            self.assertIn(len(rh.at_your_door), {max(1, lo), hi}, where)
+            each = f"{lo} to a door" if lo == hi else f"{lo} or {hi} to a door"
+            self.assertIn(f"- **Key-holders:** {rh.key_holders} of the region's roughly {fl.squads} "
+                          f"squads have their key", md)
+            self.assertIn(f"- **Blockers:** the other {blockers} squads, {each}. A blocker is a squad "
+                          f"without a key.", md)
+
+    def test_the_drop_and_the_way_home(self):
+        R = 99
+        for (size, seed), res in self.floors.items():
+            fl, rh, md, where = res.floor, res.floor.race_home, res.markdown, f"{size} seed {seed}"
+            self.assertTrue(0 <= rh.drop_bearing < 360 and 0 <= rh.drop_km <= R, where)
+            drop, home, route = mg.race_home_way(fl)
+            near = next(z for z in fl.zones if z.stairwell == "near")
+            # The drop's zone is the one its point is in: the ring by how far
+            # out, the wedge by its bearing, wedge 1 north and clockwise.
+            ring = 1 if rh.drop_km <= 0.42 * R else 2 if rh.drop_km <= 0.72 * R else 3
+            self.assertEqual((drop.ring, drop.wedge), (ring, int(rh.drop_bearing // (360 / fl.wedges))), where)
+            # Home is a straight line to the middle of the stairwell's zone.
+            b = math.radians((near.wedge + 0.5) * 360 / fl.wedges)
+            sx, sy = 0.62 * 0.42 * R * math.sin(b), 0.62 * 0.42 * R * math.cos(b)
+            a = math.radians(rh.drop_bearing)
+            dx, dy = rh.drop_km * math.sin(a), rh.drop_km * math.cos(a)
+            self.assertEqual(home, max(1, round(math.hypot(sx - dx, sy - dy))), where)
+            self.assertEqual((route[0], route[-1]), (drop.label, near.label), where)
+            self.assertTrue(all(x != y for x, y in zip(route, route[1:])), where)
+            self.assertIn(f"- **Your drop:** {drop.label} (", md)
+            if drop is near:
+                self.assertIn(f"the zone your stairwell is in, {home} km ", md)
+            else:
+                self.assertIn(f"Your stairwell in {near.label} is {home} km "
+                              f"({max(1, round(home / 1.609))} mi) away in a straight line, about "
+                              f"{max(1, round(home / 5))} hours on foot at 5 km/h, through ", md)
+            svg = dict(mg.floor_svgs(fl))[""]
+            self.assertIn('stroke-dasharray="6 4"', svg, where)
+            self.assertIn(f"Phase 3: DROP is where you land; the dashed line runs {home} km", html.unescape(svg))
+
+    def test_the_rivals_and_who_is_at_your_door(self):
+        rivals_at_doors = rivals_with_keys = 0
+        for (size, seed), res in self.floors.items():
+            fl, rh, md, where = res.floor, res.floor.race_home, res.markdown, f"{size} seed {seed}"
+            names = {r.name for r in fl.rivals}
+            self.assertTrue(set(rh.rival_keys) <= names, where)
+            at_door = [b.name for b in rh.at_your_door]
+            self.assertEqual(len(at_door), len(set(at_door)), where)
+            self.assertFalse(set(at_door) & set(rh.rival_keys), f"{where}: a key-holder blocking")
+            self.assertEqual(len({b.tactic for b in rh.at_your_door}), len(at_door), where)
+            for b in rh.at_your_door:
+                self.assertEqual(len(set(b.totems)), 6, f"{where} {b.name}")
+                ranks = [self.RARITIES.index(self._split(t)[1]) for t in b.totems]
+                self.assertEqual(ranks, sorted(ranks, reverse=True), f"{where} {b.name}: rarest first")
+                self.assertLessEqual(max(ranks), self.RARITIES.index("Mythic"), where)
+                tiers = mg.FOLKLORE[fl.archetype]["creatures"]
+                for t in b.totems:
+                    name, rarity = self._split(t)
+                    self.assertIn(name, [mg.creature_name(c) for c in tiers[rarity]], where)
+                lo, hi = b.levels
+                self.assertTrue(64 <= lo <= hi <= 84, where)
+                self.assertIn(b.tactic, mg.BLOCKER_TACTICS, where)
+                if b.rival:
+                    rival = next(r for r in fl.rivals if r.name == b.name)
+                    self.assertEqual((b.logo, b.crawlers), (rival.logo, rival.size), where)
+                    self.assertTrue(set(rival.totems) <= set(b.totems), f"{where}: it keeps what it caught")
+                    rivals_at_doors += 1
+                else:
+                    self.assertTrue(2 <= b.crawlers <= 5, where)
+                    self.assertIn(b.name, mg.BLOCKER_SQUADS, where)
+                    self.assertNotIn(b.name, names, where)
+                    self.assertIn(b.logo, mg.BLOCKER_LOGOS, where)
+                self.assertIn(f"- **{b.name}** ({'rival squad; ' if b.rival else ''}logo: {b.logo}; "
+                              f"{b.crawlers} crawlers, Level {lo}\u2013{hi}). Totems: "
+                              f"{', '.join(b.totems)}. {b.tactic}", md)
+            rivals_with_keys += len(rh.rival_keys)
+            n = len(at_door)
+            self.assertIn(f"### At your door\n\n{n} squad{'s wait' if n != 1 else ' waits'} at your "
+                          f"stairwell door in ", md)
+            if rh.rival_keys:
+                self.assertIn(rh.no_key_door, rh.rival_keys, where)
+                self.assertIn(f"you're placed at {mg.possessive(rh.no_key_door)} door.", md)
+            else:
+                self.assertEqual(rh.no_key_door, "", where)
+                self.assertIn("you're placed at another key-holder's door.", md)
+        self.assertTrue(rivals_at_doors and rivals_with_keys)
+
+    def test_dealt_on_its_own(self):
+        """Nothing else on the floor moved, and a floor file from before Phase 3
+        gets the one a fresh build of its seed would."""
+        res = mg.generate(8, "medium", 4242, images=False)
+        base = mg.Generator8("medium", 4242, None).build()
+        mg.add_creatures(base)
+        bare = dataclasses.replace(res.floor, race_home=None, other_crawlers=[])
+        self.assertEqual(mg._to_data(bare), mg._to_data(base))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f8" + mg.FLOOR_FILE_SUFFIX)
+            mg.save_floor_file(res, path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            del data["data"]["race_home"]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            back = mg.open_floor_file(path)
+        self.assertEqual(back.markdown, res.markdown)
+
+    def test_its_words_are_no_threat_sign(self):
+        """A blocking squad's name, logo and tactic say how it fights, not what
+        the floor holds."""
+        owners, _ = mg._sign_index()
+        for text in mg.BLOCKER_SQUADS + mg.BLOCKER_LOGOS + mg.BLOCKER_TACTICS:
+            self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
 
 
 class SettlementAreaTest(unittest.TestCase):

@@ -35,7 +35,8 @@ A procedural floor/map generator in the style of the *Dungeon Crawler Carl* book
   - **Uses:** the lower the threat, the fewer parties a tube takes before it closes: a zero tube once, a puzzle tube twice, up to five for Lv 4. Tubes are one way. The slow tubes are the trap: two zero tubes in a row and the countdown wins.
   - **Where you start:** the pods open in order, and the write-up says where the party is in the pack, front, middle or back (rolled per seed; editable). From the middle, the zero tubes of the first half of the course are closed by the time you reach them; from the back, every zero tube is, and the puzzle tubes of the first half too. The write-up marks each closed tube, and the map strikes it through.
   - **Hubs:** every one is a pitstop, and each rolls what it has: a safe room three times in four, a shop three in five, a guild hall one in five, and an entrance to the Desperado Club and to Club Vanquisher one in four each (the odds are `FLOOR7_CFG["pitstop"]`). The write-up and the map say what each has; now and then a hub is a bare junction. The map draws the course top to bottom, a card per hub listing its tubes in colour by band, and a line to each hub its tubes reach. Click a hub or a tube to edit it. The floor's two canon achievements are listed, and reach the box suggestions.
-- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder.
+- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder. The write-up gives all three phases: Phase 1's zones and their creatures, Phase 2's deckmasters, and Phase 3, the race home. The Summary gives the days each runs (1–14, 15–17 and 18–21 on the usual 21-day countdown).
+  - **Phase 3, the race home:** the countdown's last four days, from midnight on December 26th. Fewer than half the region's squads (a quarter to 45%) have their key; each is dropped at a random point in the region and races home to the stairwell by its own start, which the key opens for that squad alone. Every other squad is a **blocker**: at midnight it's placed at a key-holder's stairwell door, as many to a door as there are blockers to key-holders, with its six totems and the cards it has left, and it's there to keep that squad out until the floor collapses. The write-up says how many hold keys and how many block each door; where the party is dropped and how far it is in a straight line to their stairwell, in km, miles and hours on foot at 5 km/h, through which zones; which rival squads have keys and race home, which block the party's door and which block someone else's; and whose door the party blocks if it has no key. **At your door** lists the squads waiting there, each with its crawlers and their levels, six totems (Common to Mythic, rarest first; a rival keeps what it caught) and how it means to stop you. The map marks the drop, draws the dashed line home, and says under the map how far it is and how many wait; a click on either opens Phase 3 in the edit panel. Dealt on a stream of its own, so nothing else on a floor moved; a floor file from before Phase 3 gets what a fresh build of its seed would. The blocking squads' names, logos and tactics are `BLOCKER_SQUADS`, `BLOCKER_LOGOS` and `BLOCKER_TACTICS` in `data/floor8.json`.
   - **Card rarities:** T'Ghee cards come in seven rarities: Common, Uncommon, Rare, Very Rare, Mythic, Legendary and Unique. Each region's creatures are banked by rarity. Its Common and Uncommon creatures, three of each, and two of its Rares are local animals whose real name, taken literally, is what they do: Monk Seals (seals that know martial arts) in the Caribbean, Poison Dart Frogs (play darts, poisoned) in Latin America, Moon Bears (moon you, then maul you) in East Asia. Everything rarer is supernatural: the rest of the Rares, four Very Rare, four Mythic and five Legendary. Its one Unique is a local legend: the Kraken, Scylla, Baba Yaga, the Loch Ness Monster, Bulgasari, the Yeti, the Simurgh, Anansi, La Llorona, the Lusca, Bigfoot or Kurangaituku.
   - **Where they live:** rarer creatures live farther out. Every zone holds two, each written up with its totem card: Common and Uncommon in ring 1, Rare and Very Rare in ring 2, Very Rare and Mythic in ring 3. Legendaries keep their places in the outer rings, and the Unique keeps to one outer zone, away from them where it can be, at level 90 to 99. Rival squads carry what they've caught, Common to Very Rare. The map shows each zone's rarer creature, its commoner one after a "+", and marks the Unique. The banks are each region's `creatures` in `data/floor8.json`. A floor file from before rarities gets the creatures a fresh build of its seed would, and its rival squads keep their totems.
 - **Floor 9** (Faction Wars) — the nine-slice pie around Larracos, warlords, stance paths.
@@ -428,7 +429,8 @@ A panel opens to the right of the map:
     named train by its line in the key, and a hub by its line in the guild key.
   - **Floor 5:** a quadrant by its slice; its faction, mob, sites, castle and ruler by
     their lines; the castle by its marker; the factions by the line under the map.
-  - **Floor 8:** a zone by its slice of its ring, and a deckmaster by its zone's DM line.
+  - **Floor 8:** a zone by its slice of its ring, a deckmaster by its zone's DM line, and
+    Phase 3 by its drop marker or its line under the map.
   - **Floor 9:** a team by its slice, and a stairwell chamber by its icon.
   - **Floor 10:** on each heat's map, the heat, a segment (its number or its hazard),
     and the field of rivals.
@@ -1356,6 +1358,23 @@ two, and every region's Unique written into the test. It checks:
   the map shows both creatures and marks the Unique; nothing says "Epic";
 - a floor file from before rarities, one mob a zone, opens with the same creatures,
   and its rival squads keep their totems.
+
+Floor 8's Phase 3 has its own group, with its rules written into the test. It checks:
+- Phase 3 is the countdown's last four days, after days 1–14 and 15–17, and a
+  shorter countdown squeezes the first two phases instead; the section sits
+  between Phase 2 and the rival squads;
+- fewer than half the squads have a key, a quarter to 45%, and as many squads
+  block the party's door as there are blockers to each key-holder, give or take
+  the rounding;
+- the drop is in the zone its bearing and distance put it in; the way home is the
+  straight line to the middle of the stairwell's zone, its km, miles and hours
+  written up, through the zones it crosses; the map draws it;
+- a rival with a key races home and never blocks; every squad at the door holds six
+  different totems from the region, Common to Mythic, rarest first, a rival keeping
+  what it caught; names, logos and tactics are from the banks, none twice at a door;
+  the party without a key blocks a rival key-holder's door when there is one;
+- nothing else on the floor moved, and a floor file from before Phase 3 gets the
+  same one; no blocking squad's words read as a threat sign.
 
 Floor files have their own group:
 - every pinned floor, saved and opened again, draws the same write-up and maps byte

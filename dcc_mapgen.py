@@ -209,6 +209,14 @@ def possessive(name: str) -> str:
     return name + ("'" if name.endswith("s") else "'s")
 
 
+def and_list(items) -> str:
+    """ "A", "A and B", "A, B and C"."""
+    items = list(items)
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
 def mid_phrase(name: str) -> str:
     """A proper name used inside a phrase: "The Sunken Market" reads better as
     "Business in the Sunken Market" than as "Business in The Sunken Market"."""
@@ -7449,7 +7457,20 @@ FLOOR8_CFG = {
     "key_km": (10, 15),
     "key_hours": 48,
     "squads_in_region": (60, 300),
+    "pace_kmh": 5,                      # on foot, as Floor 7's tubes are walked
+    # Phase 3, the race home, is the countdown's last four days. Fewer than half
+    # the region's squads have their key by then; every other squad is placed at
+    # a key-holder's door to block it. A rival squad without a key is at the
+    # party's own door this often, and a blocking squad's crawlers start
+    # somewhere in this band.
+    "phase3_days": 4,
+    "key_share": (0.25, 0.45),
+    "rival_at_door": 1 / 3,
+    "door_levels": (64, 78),
 }
+# How far out each ring runs, as a share of the region's radius. The map draws
+# them there too.
+RING_SHARE8 = {1: 0.42, 2: 0.72, 3: 1.0}
 
 SIZE8_CFG = {"small": {"wedges": 4, "rivals": 2}, "medium": {"wedges": 6, "rivals": 4}, "large": {"wedges": 8, "rivals": 6}}
 
@@ -7464,7 +7485,7 @@ F8_RULES = [
     "Totems can be stolen from other squads. At the start of Phase 2 every unplaced totem dissipates and a squad holds exactly six.",
     "Phase 1 (14 days): explore, capture, build. Difficulty rises with distance from the starting structure.",
     "Phase 2: ten numbered deckmasters seed the region, Level 40 to 80. From #4 on they have bodyguards. The first nine drop tokens; feed all nine to the vending machine to open the keymaster fight. The key opens only the stairwell next to your starting area and only for your squad.",
-    "Phase 3 starts at midnight on December 26th. Key-holders are dropped at a random point in their region and race home. Everyone else is placed at a key-holder's stairwell door to block it.",
+    f"Phase 3 starts at midnight on December 26th and runs the countdown's last {FLOOR8_CFG['phase3_days']} days. Key-holders are dropped at a random point in their region and race home. Everyone else is placed at a key-holder's stairwell door to block it.",
     "Every surviving squad keeps one T'Ghee card when the floor collapses.",
 ]
 
@@ -7519,6 +7540,34 @@ class RivalSquad:
 
 
 @dataclass
+class BlockerSquad:
+    """A squad without a key, placed at the party's stairwell door when Phase 3
+    begins, with the six totems a squad holds from Phase 2 on."""
+    name: str
+    logo: str
+    crawlers: int                  # five at most
+    levels: Tuple[int, int]        # its crawlers', lowest to highest
+    totems: List[str]              # "Name [Rarity]", rarest first
+    tactic: str
+    rival: bool = False            # one of the rival squads written up with the floor
+
+
+@dataclass
+class RaceHome:
+    """Floor 8's Phase 3, the countdown's last days. A squad with its key is
+    dropped at a random point in the region and races home to the stairwell by
+    its own start, which the key opens for that squad alone; every other squad
+    is placed at a key-holder's door to block it."""
+    days: int                      # how long it runs: the countdown's last days
+    key_holders: int               # squads in the region with their key, under half
+    drop_bearing: int              # where the party is dropped: degrees clockwise from north,
+    drop_km: int                   # and km out from the starting structure
+    rival_keys: List[str]          # the rival squads that have their key
+    at_your_door: List[BlockerSquad] = field(default_factory=list)
+    no_key_door: str = ""          # whose door the party blocks, if it has no key
+
+
+@dataclass
 class Floor8:
     size: str
     archetype: str
@@ -7536,6 +7585,7 @@ class Floor8:
     seed: int
     number: int = 8
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    race_home: Optional[RaceHome] = None     # Phase 3, dealt after the build
 
 
 class Generator8:
@@ -7672,10 +7722,217 @@ def add_creatures(fl) -> None:
             r.totems = known
 
 
+# What a blocking squad holds: its six totems, caught by the end of Phase 2.
+DOOR_RARITIES = ("Common", "Uncommon", "Rare", "Very Rare", "Mythic")
+DOOR_WEIGHTS = (2, 3, 3, 2, 1)
+
+
+def _totem_rank(totem: str) -> int:
+    """ "Hodags [Rare]" sorts before "Jackrabbits [Uncommon]": rarest first."""
+    rarity = totem.rsplit(" [", 1)[-1].rstrip("]")
+    return -CARD_RARITIES.index(rarity) if rarity in CARD_RARITIES else 0
+
+
+def add_race_home(fl) -> None:
+    """Deal Floor 8's Phase 3: how many of the region's squads have their key
+    (fewer than half), where the party is dropped, which rival squads have
+    theirs, and the squads waiting at the party's own stairwell door.
+
+    Dealt on a stream of its own after the floor and its creatures, so nothing
+    else on the floor moved; a floor file from before Phase 3 gets what a fresh
+    build of its seed would."""
+    if getattr(fl, "race_home", None) is not None or not getattr(fl, "zones", None):
+        return
+    c = FLOOR8_CFG
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|phase3")
+    share = rng.uniform(*c["key_share"])
+    holders = min(max(1, fl.squads - 1), max(1, round(fl.squads * share)))
+    bearing = rng.randrange(360)
+    km = int(round(c["radius_km"] * math.sqrt(rng.random())))   # anywhere in the region, evenly
+    keyed = [r.name for r in fl.rivals if rng.random() < share]
+    per_door = max(0, fl.squads - holders) / holders
+    at_door = max(1, int(per_door) + (rng.random() < per_door - int(per_door)))
+
+    tiers = FOLKLORE.get(fl.archetype, {}).get("creatures") or {}
+    decks = {r: Deck(rng, tiers[r]) for r in DOOR_RARITIES if tiers.get(r)}
+    kinds = [r for r in DOOR_RARITIES if r in decks]
+    weights = [DOOR_WEIGHTS[DOOR_RARITIES.index(r)] for r in kinds]
+    tactics = Deck(rng, BLOCKER_TACTICS)
+
+    def six(known):
+        have = list(dict.fromkeys(known))[:6]
+        for _ in range(40):
+            if len(have) >= 6 or not kinds:
+                break
+            r = rng.choices(kinds, weights=weights)[0]
+            card = f"{creature_name(decks[r].draw())} [{r}]"
+            if card not in have:
+                have.append(card)
+        return sorted(have, key=_totem_rank)
+
+    def levels():
+        lo = rng.randint(*c["door_levels"])
+        return lo, lo + rng.randint(2, 6)
+
+    door = []
+    for r in fl.rivals:
+        if r.name not in keyed and len(door) < at_door and rng.random() < c["rival_at_door"]:
+            door.append(BlockerSquad(r.name, r.logo, r.size, levels(), six(r.totems),
+                                     tactics.draw(), rival=True))
+    rivals = {r.name for r in fl.rivals}
+    names = Deck(rng, [n for n in BLOCKER_SQUADS if n not in rivals])
+    while len(door) < at_door:
+        door.append(BlockerSquad(names.draw(), rng.choice(BLOCKER_LOGOS), rng.randint(2, 5),
+                                 levels(), six([]), tactics.draw()))
+    fl.race_home = RaceHome(c["phase3_days"], holders, bearing, km, keyed, door,
+                            rng.choice(keyed) if keyed else "")
+
+
+def floor8_phases(fl) -> Dict[int, Optional[Tuple[int, int]]]:
+    """The days each phase runs, first to last: Phase 3 the countdown's last
+    few, Phase 1 the first fourteen, Phase 2 the days between. A countdown set
+    shorter than that squeezes Phase 1, then Phase 2."""
+    days = max(1, fl.days)
+    rh = getattr(fl, "race_home", None)
+    p3 = max(1, days - max(1, rh.days if rh else FLOOR8_CFG["phase3_days"]) + 1)
+    p1 = max(0, min(FLOOR8_CFG["phase1_days"], p3 - 2))
+    return {1: (1, p1) if p1 >= 1 else None,
+            2: (p1 + 1, p3 - 1) if p3 - 1 >= p1 + 1 else None,
+            3: (p3, days)}
+
+
+def _day_span(span: Tuple[int, int]) -> str:
+    a, b = span
+    return f"day {a}" if a == b else f"days {a}–{b}"
+
+
+def floor8_phase_text(fl) -> str:
+    """ "Phase 1 runs days 1–14, Phase 2 days 15–17 and Phase 3 days 18–21." """
+    ph = floor8_phases(fl)
+    spans = [(n, _day_span(ph[n])) for n in (1, 2, 3) if ph[n]]
+    return and_list(f"Phase {n} {'runs ' if i == 0 else ''}{span}"
+                    for i, (n, span) in enumerate(spans)) + "."
+
+
+def _f8_point(bearing: float, km: float) -> Tuple[float, float]:
+    """A point of the region, in km east and north of the starting structure."""
+    a = math.radians(bearing)
+    return km * math.sin(a), km * math.cos(a)
+
+
+def f8_zone_at(fl, bearing: float, km: float) -> Optional[Zone8]:
+    """The zone a point of the region is in, by its bearing (degrees clockwise
+    from north) and how far out it is."""
+    R = FLOOR8_CFG["radius_km"]
+    ring = next((r for r in (1, 2, 3) if km <= R * RING_SHARE8[r]), 3)
+    wedge = int((bearing % 360) // (360 / fl.wedges)) % fl.wedges
+    return next((z for z in fl.zones if z.ring == ring and z.wedge == wedge), None)
+
+
+def f8_zone_middle(fl, z: Zone8) -> Tuple[float, float]:
+    """(bearing, km) of the middle of a zone, where the map writes its name:
+    halfway across its ring, or for the inner ring a little past halfway out."""
+    R = FLOOR8_CFG["radius_km"]
+    outer = R * RING_SHARE8[z.ring]
+    inner = R * RING_SHARE8[z.ring - 1] if z.ring > 1 else 0
+    return (z.wedge + 0.5) * 360 / fl.wedges, (inner + outer) / 2 if z.ring > 1 else outer * 0.62
+
+
+def _drop_km(rh: RaceHome) -> int:
+    return min(max(rh.drop_km, 0), FLOOR8_CFG["radius_km"])
+
+
+def race_home_way(fl) -> Tuple[Optional[Zone8], int, List[str]]:
+    """Where Phase 3 drops the party, how far that is from their stairwell in a
+    straight line, in km, and the zones the line runs through, drop first."""
+    rh = fl.race_home
+    near = next(z for z in fl.zones if z.stairwell == "near")
+    x0, y0 = _f8_point(rh.drop_bearing, _drop_km(rh))
+    x1, y1 = _f8_point(*f8_zone_middle(fl, near))
+    route, steps = [], 200
+    for i in range(steps + 1):
+        x, y = x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps
+        z = f8_zone_at(fl, math.degrees(math.atan2(x, y)) % 360, math.hypot(x, y))
+        if z is not None and (not route or route[-1] != z.label):
+            route.append(z.label)
+    drop = f8_zone_at(fl, rh.drop_bearing, _drop_km(rh))
+    return drop, max(1, round(math.hypot(x1 - x0, y1 - y0))), route
+
+
+def race_home_section(fl) -> List[str]:
+    """Phase 3 in the write-up: when it runs, who has a key and who blocks,
+    where the party lands and how far it is home, the rival squads, and who
+    waits at the party's door."""
+    rh = getattr(fl, "race_home", None)
+    if rh is None:
+        return []
+    c = FLOOR8_CFG
+    holders = max(1, rh.key_holders)
+    blockers = max(0, fl.squads - holders)
+    lo, hi = blockers // holders, -(-blockers // holders)
+    near = next(z for z in fl.zones if z.stairwell == "near")
+    drop, home, route = race_home_way(fl)
+    o = ["## Phase 3 — The Race Home", ""]
+    o.append(f"{_day_span(floor8_phases(fl)[3]).capitalize()}, from midnight on December 26th "
+             f"until the floor collapses.")
+    o.append("")
+    o.append(f"- **Key-holders:** {holders} of the region's roughly {fl.squads} squads have their "
+             f"key ({holders / max(1, fl.squads):.0%}). Each is dropped at a random point in the "
+             f"region and races home to the stairwell by its own starting area, which the key "
+             f"opens for that squad only.")
+    each = f"{lo} to a door" if lo == hi else f"{lo} or {hi} to a door"
+    o.append(f"- **Blockers:** the other {blockers} squads, {each}. A blocker is a squad without "
+             f"a key. At midnight it's placed at a key-holder's stairwell door, with its six "
+             f"totems and whatever cards it has left. It can't use that stairwell, since the key "
+             f"opens it only for the squad it belongs to; it's there to keep that squad out "
+             f"until the floor collapses.")
+    pace = c["pace_kmh"]
+    where = f"{drop.label} ({_wedge_dir(drop.wedge, fl.wedges)})" if drop else "the region"
+    walk = (f"{home} km ({max(1, round(home / KM_PER_MILE))} mi) away in a straight line, about "
+            f"{max(1, round(home / pace))} hours on foot at {pace} km/h")
+    if drop is near:
+        o.append(f"- **Your drop:** {where}, {_drop_km(rh)} km out from the starting structure: "
+                 f"the zone your stairwell is in, {walk}.")
+    else:
+        o.append(f"- **Your drop:** {where}, {_drop_km(rh)} km out from the starting structure. "
+                 f"Your stairwell in {near.label} is {walk}, through {and_list(route)}.")
+    keyed = [r.name for r in fl.rivals if r.name in rh.rival_keys]
+    door = [b.name for b in rh.at_your_door if b.rival]
+    others = [r.name for r in fl.rivals if r.name not in keyed and r.name not in door]
+    said = []
+    if keyed:
+        said.append(and_list(keyed) + (" has its key and is racing home too." if len(keyed) == 1
+                                        else " have their keys and are racing home too."))
+    if door:
+        said.append(and_list(door) + (" is at your door." if len(door) == 1 else " are at your door."))
+    if others:
+        said.append(and_list(others) + (" is blocking another key-holder's door." if len(others) == 1
+                                         else " are blocking other key-holders' doors."))
+    if said:
+        o.append("- **The rival squads:** " + " ".join(said))
+    whose = possessive(rh.no_key_door) + " door" if rh.no_key_door else "another key-holder's door"
+    o.append(f"- **No key?** Then you're blockers yourselves: at midnight you're placed at {whose}.")
+    o += ["", "### At your door", ""]
+    n = len(rh.at_your_door)
+    if not n:
+        o.append("Nobody. Your door is clear.")
+    else:
+        o.append(f"{n} squad{'s wait' if n != 1 else ' waits'} at your stairwell door in {near.label}:")
+        o.append("")
+    for b in rh.at_your_door:
+        a, z = b.levels
+        level = f"Level {a}" if a == z else f"Level {a}–{z}"
+        o.append(f"- **{b.name}** ({'rival squad; ' if b.rival else ''}logo: {b.logo}; {b.crawlers} "
+                 f"crawler{'' if b.crawlers == 1 else 's'}, {level}). Totems: {', '.join(b.totems)}. "
+                 f"{b.tactic}")
+    o.append("")
+    return o
+
+
 def render8(fl: Floor8) -> str:
     c = FLOOR8_CFG
     o = [f"# Floor 8 — {fl.place} ({fl.size})", "", "## Summary", ""]
-    o.append(f"- **Countdown:** {fl.days} days; Phase 1 ends on day {c['phase1_days']}.")
+    o.append(f"- **Countdown:** {fl.days} days. {floor8_phase_text(fl)}")
     o.append(f"- **Region:** {fl.place} ({fl.archetype} folklore). Starting structure: {fl.structure}. "
              f"Explore up to {c['radius_km']} km{'; coastal, so no more than 6 km offshore' if fl.coastal else ''}.")
     o.append(f"- **Squads in the region:** roughly {fl.squads}. {len(fl.rivals)} rival squads detailed below.")
@@ -7731,6 +7988,7 @@ def render8(fl: Floor8) -> str:
     o.append(f"| KM | {fl.keymaster_level} | {vend.label} (vending machine) | 6 | "
              f"Opens when all nine tokens are fed in. Drops the key and a Champion Pack. | — |")
     o.append("")
+    o.extend(race_home_section(fl))
     o.append("## Rival Squads")
     o.append("")
     for r in fl.rivals:
@@ -7769,13 +8027,14 @@ def render8_svg(fl: Floor8) -> str:
     import math
     W, H = 1000, 1060
     cx, cy, R = 500, 500, 400
-    rings = {1: R * 0.42, 2: R * 0.72, 3: R}
+    rings = {1: R * RING_SHARE8[1], 2: R * RING_SHARE8[2], 3: R}
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" font-family="Helvetica, Arial, sans-serif">',
          f'<rect width="{W}" height="{H}" fill="#f6f2ea"/>',
          _text(30, 36, f"Floor 8 — {fl.place}", size=22, weight="bold"),
          _text(30, 58, f"{fl.days} days  •  {fl.archetype} folklore  •  start: {fl.structure}  •  seed {fl.seed}", size=12, fill="#555")]
     ring_fill = {1: "#e9e2d0", 2: "#d9cfb8", 3: "#c8b99c"}
     n = fl.wedges
+    shapes = []
     for zi, z in enumerate(fl.zones):
         r0 = 0 if z.ring == 1 else rings[z.ring - 1]
         r1 = rings[z.ring]
@@ -7790,6 +8049,27 @@ def render8_svg(fl: Floor8) -> str:
         o.append(f'<path d="{p}" fill="{ring_fill[z.ring]}" stroke="#444" stroke-width="1.5"/>')
         # The inner ring stops short of the start in the middle.
         _hit(("zones", zi), "sector", cx, cy, r0 or 23, r1, math.degrees(a0), math.degrees(a1))
+        shapes.append((z, r0, r1, a0, a1))
+    for rr in rings.values():
+        o.append(f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="#222" stroke-width="2"/>')
+    o.append(f'<rect x="{cx-16}" y="{cy-16}" width="32" height="32" fill="#222"/>')
+    rh = getattr(fl, "race_home", None)
+    if rh is not None:
+        # Phase 3: where the party is dropped, and the straight line home under
+        # the labels.
+        scale = R / FLOOR8_CFG["radius_km"]
+
+        def spot(bearing, km):
+            x, y = _f8_point(bearing, km)
+            return _px(cx + x * scale), _px(cy - y * scale)
+
+        dx, dy = spot(rh.drop_bearing, _drop_km(rh))
+        sx, sy = spot(*f8_zone_middle(fl, next(z for z in fl.zones if z.stairwell == "near")))
+        o.append(f'<line x1="{dx}" y1="{dy}" x2="{sx}" y2="{sy}" stroke="#b0281e" '
+                 f'stroke-width="2" stroke-dasharray="6 4"/>')
+    # The labels go on once every zone is filled, so a line that runs past its
+    # wedge's edge isn't painted over by the zone next door.
+    for z, r0, r1, a0, a1 in shapes:
         mid = (a0 + a1) / 2
         rm = (r0 + r1) / 2 if z.ring > 1 else r1 * 0.62
         tx, ty = _px(cx + rm * math.cos(mid)), _px(cy + rm * math.sin(mid))
@@ -7818,16 +8098,24 @@ def render8_svg(fl: Floor8) -> str:
         if z.stairwell:
             o.append(_text(tx, yy, f"{z.stairwell.upper()} STAIRWELL", size=9, weight="bold", anchor="middle", fill="#111"))
             o.append(_stair_icon(tx - 7, yy + 4))
-    for rr in rings.values():
-        o.append(f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="#222" stroke-width="2"/>')
-    o.append(f'<rect x="{cx-16}" y="{cy-16}" width="32" height="32" fill="#222"/>')
     o.append(_text(cx, cy + 34, "START", size=10, weight="bold", anchor="middle"))
+    if rh is not None:
+        o.append(f'<circle cx="{dx}" cy="{dy}" r="7" fill="#b0281e" stroke="#fff" stroke-width="2"/>')
+        o.append(_text(dx, dy - 11, "DROP", size=10, weight="bold", anchor="middle", fill="#b0281e"))
+        _hit(("race_home",), "rect", dx - 18, dy - 24, 36, 33)
     ly = cy + R + 40
     o.append(_text(30, ly, f"Rings: 1 = L{FLOOR8_CFG['ring_bands'][1][0]}–{FLOOR8_CFG['ring_bands'][1][1]}, "
                             f"2 = L{FLOOR8_CFG['ring_bands'][2][0]}–{FLOOR8_CFG['ring_bands'][2][1]}, "
                             f"3 = L{FLOOR8_CFG['ring_bands'][3][0]}–{FLOOR8_CFG['ring_bands'][3][1]}   •   LEGEND = legendary creature   •   UNIQUE = the region's local legend   •   DM = deckmaster (Phase 2)", size=11))
     o.append(_text(30, ly + 20, "Each zone shows its rarer creature, then + its commoner one. Wedge 1 is north, clockwise. "
                                 "Radius is roughly 99 km. Your key opens the near stairwell only.", size=11, fill="#555"))
+    if rh is not None:
+        _, home, _ = race_home_way(fl)
+        n = len(rh.at_your_door)
+        o.append(_text(30, ly + 40, f"Phase 3: DROP is where you land; the dashed line runs {home} km to "
+                                    f"your stairwell, where {n} squad{'s wait' if n != 1 else ' waits'} "
+                                    f"to block it.", size=11, fill="#b0281e"))
+        _hit(("race_home",), "rect", 30, ly + 27, W - 60, 17)
     o.append("</svg>")
     return "\n".join(o)
 
@@ -9941,6 +10229,7 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
         add_hunters(fl)
     if floor == 8:
         add_creatures(fl)
+        add_race_home(fl)
 
     # Other crawlers are dealt on their own rng stream, after the floor is
     # built, so every floor can carry a campaign roster through one code path
@@ -10192,7 +10481,8 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
     if number == 6 and isinstance(getattr(fl, "hunters", None), list):
         add_hunters(fl)             # or before hunter parties had members
     if number == 8 and isinstance(getattr(fl, "zones", None), list):
-        add_creatures(fl)           # or before Floor 8's cards had rarities
+        add_creatures(fl)           # or before Floor 8's cards had rarities,
+        add_race_home(fl)           # or before Phase 3
     boss_stairs = bool(data.get("boss_stairs", True))
     try:
         text = _render_floor(fl, number)
