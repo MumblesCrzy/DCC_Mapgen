@@ -4801,9 +4801,11 @@ class Floor7Test(unittest.TestCase):
     the lower the threat, the fewer parties a tube takes. Every tube stays shut
     behind a party, an hour for a zero tube up to 12 for the floor's own boss,
     and from the middle or the back of the pack a fight or a boss corridor is
-    sometimes shut on arrival. A pursuer of Level 150 starts 12 hours behind
-    the party and follows its tubes at half the pace; a tube's lead on it is
-    the hours it stays shut plus its hours at pace. Mobs and bosses are Floors
+    sometimes shut on arrival. A swarm of Level 150 follows the race, a part
+    of it behind every party: it starts 12 hours back and takes the party's
+    tubes at half the pace; a tube's lead on it is the hours it stays shut plus
+    its hours at pace. A party it catches breaks the part on them by taking a
+    quarter of its health off, and the part re-forms 6 hours behind. Mobs and bosses are Floors
     1 and 2's."""
 
     SIZES = {"small": (3, 5, 6), "medium": (5, 7, 9), "large": (7, 9, 12)}
@@ -4914,7 +4916,8 @@ class Floor7Test(unittest.TestCase):
         summary, in its own section before the course, in the Bestiary as a
         floor boss, and on the map."""
         cfg = mg.FLOOR7_CFG["pursuer"]
-        self.assertEqual(cfg, {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4})
+        self.assertEqual(cfg, {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4,
+                               "break": 0.25, "rally": 6})
         self.assertGreater(cfg["level"], mg.FLOOR7_CFG["boss_level"]["floor"])
         names = [p["name"] for p in mg.PURSUERS]
         self.assertEqual(len(set(names)), len(names))
@@ -4936,8 +4939,14 @@ class Floor7Test(unittest.TestCase):
                           f"tubes you take. See [The Pursuer](#the-pursuer).", md, where)
             self.assertLess(md.index("## The Pursuer"), md.index("## The Course"), where)
             part = md[md.index("## The Pursuer"):md.index("## The Course")]
-            for line in (f"- **What it is:** {p.name}, Level 150: {p.form}. The floor's own bosses "
-                         f"stop at Level 99;",
+            quarter = round(mg.pursuer_build(p).hp / 4)
+            for line in ("One swarm, behind the whole race.",
+                         f"- **What it is:** {p.name}, Level 150: {p.form}. One mob with one health "
+                         f"bar, however many parts it's in. The floor's own bosses stop at Level 99;",
+                         f"- **Fighting through it:** the part on you is 25% of the swarm. Take "
+                         f"{quarter:,} health off it and the part breaks: it falls back and "
+                         f"re-forms 6 hours behind you.",
+                         "break it 4 times across the whole race and it's dead for everyone,",
                          "- **Its start:** it comes down the chute 12 hours after your pod opens,",
                          "- **How it moves:** at half the pace (2.5 km/h), and it never stops:",
                          "- **Your lead:** every tube's line gives its lead:",
@@ -4945,11 +4954,12 @@ class Floor7Test(unittest.TestCase):
                          "- **In a safe room:** it can't come in and it doesn't leave.",
                          f"- **Caught anywhere else:** {p.caught}",
                          f"- **Shaking it:** {p.shake}",
-                         f"Killed, it drops a {mg.boss_box('floor', 7)}."):
+                         f"it drops a {mg.boss_box('floor', 7)} to whoever broke it last."):
                 self.assertIn(line, part, where)
             beast = next(b for b in mg.floor_bestiary(fl) if b.name == p.name)
-            self.assertEqual((beast.level, beast.tier, beast.where),
-                             (150, "floor", "behind you, the whole course"), where)
+            self.assertEqual((beast.level, beast.tier, beast.where, beast.hp),
+                             (150, "floor", "behind every party, the whole course",
+                              mg.pursuer_build(p).hp), where)
             self.assertIn(f"Behind you: {p.name} (Level 150), 12 h back,", dict(mg.floor_svgs(fl))[""])
         seen = {mg.generate(7, "small", seed, images=False).floor.pursuer.name for seed in range(1, 60)}
         self.assertEqual(seen, set(names), "every pursuer comes up")

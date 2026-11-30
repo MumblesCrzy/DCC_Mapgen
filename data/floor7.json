@@ -6,7 +6,7 @@
   "Every tube's label is plain: its threat level, what's in it, how long it takes, where it comes out, and how many parties it takes before it closes.",
   "The lower the threat, the fewer parties a tube takes: a zero tube passes once. A boss corridor takes one party at a time; once the boss or the party is dead it stays shut a while longer, and then the boss respawns and it opens.",
   "Every tube shuts behind a party for a while, and the higher the threat the longer: an hour for a zero tube, half a day for the floor's own boss. Nobody follows you straight in, and you may reach a hub to find a corridor shut and a wait in front of it.",
-  "Something follows every party down the course. See The Pursuer.",
+  "A swarm follows the race down the course, a part of it behind every party. See The Pursuer.",
   "The slow tubes are the trap. A zero tube takes about half the floor, and the floor collapses on anyone still in the maze when the countdown ends.",
   "Every hub is a pitstop, but not every pitstop has everything: most have a safe room, some a shop, a few a guild hall or an entrance to the Desperado Club or Club Vanquisher. The hub's label says which.",
   "Inventory, magic and chat are off in the pods until the race begins.",
@@ -397,60 +397,60 @@
  ],
  "PURSUERS": [
   {
-   "name": "Grandmother Wolf",
-   "form": "a wolf as wide as the tube in a nightgown that once fit someone else, walking upright because the glass is too low to run in",
-   "tell": "A voice down the tube behind you, asking who's there, in the voice of whoever in the party spoke last.",
-   "caught": "It swallows whoever is last, whole and alive, and keeps walking. Whoever is inside loses a tenth of their health a round and can be cut out, from either side; it doesn't turn on the rest until they try.",
-   "shake": "It can't pass a meal. A day's food for one crawler, left in a tube, costs it an hour, once a tube."
-  },
-  {
-   "name": "The Giant Who Fell",
-   "form": "a giant too big for the tubes, dragging itself through them on its elbows, the glass cracking white around its shoulders",
-   "tell": "The glass hums underfoot, then shakes. Dust sifts from the seams of the hub, and far back down the tube something is breathing through its mouth.",
-   "caught": "A hand fills the tube and closes on whoever is nearest. It squeezes for a quarter of their health a round until something makes it let go, and it has a second hand.",
-   "shake": "It's hungry and it isn't picky. A boss's corpse left where it fell costs it two hours while it eats, on top of that corridor's lead."
-  },
-  {
-   "name": "The Oven",
-   "form": "a cast-iron oven the size of a bus, walking on its own bent legs, its door hanging open and the inside of it lit",
-   "tell": "The glass behind you is warm to the touch, then hot. The smell is gingerbread, and it gets into the safe rooms.",
-   "caught": "The door scoops up whoever is last and shuts. Inside is fire damage every round, and the latch is on the outside; it walks on with them in it.",
-   "shake": "It stops to bake what it's given. Anything a crawler could eat, thrown in or left behind, costs it an hour, once a tube."
-  },
-  {
    "name": "The Piper's Rats",
-   "form": "a tide of rats that fills the tube from wall to wall, following a tune nobody is playing; one mob, one health bar, and no front to it",
+   "form": "rats, wall to wall and floor to roof, following a tune nobody is playing",
    "tell": "Scratching on glass, like rain. Then the tune, three notes of it, and you're humming it before you notice.",
-   "caught": "The tide goes over the party and doesn't stop. Everyone in it takes damage every round they stay on their feet, and anyone who goes down is carried along with it.",
-   "shake": "It follows music. An instrument, a spell or a voice left playing in a hub holds it there for four hours before it finds your scent again, once a hub."
+   "caught": "The tide goes over the party and keeps going. Everyone in it takes damage every round they're on their feet, and anyone who goes down is carried along with it.",
+   "shake": "It follows music. An instrument, a spell or a voice left playing in a hub holds your part of it there for four hours, once a hub."
   },
   {
-   "name": "The Toll Troll",
-   "form": "a bridge troll with no bridge left, bent double to fit the tube, carrying the toll booth on its back",
-   "tell": "A bell rings somewhere behind you, the kind on a shop counter, once for each tube you owe on.",
-   "caught": "It names the toll: everything the last crawler in line is carrying. Pay, and it sits down to count for an hour. Refuse, and it takes the crawler instead.",
-   "shake": "It can be paid ahead. Gold left on the floor of a hub, a thousand a head, costs it an hour while it counts it and writes the receipt."
+   "name": "The Cobbler's Elves",
+   "form": "naked elves a hand high, thousands of them, each with an awl, a needle or a hammer, and all of them working",
+   "tell": "Tapping, far back, like a workshop through a wall. Your boots are a little tighter each time you stop.",
+   "caught": "They don't bite; they make shoes, out of whatever is nearest. Everyone in it takes damage every round and has something they're wearing unpicked, and comes out better shod.",
+   "shake": "They can't leave a job unfinished. Leather, cloth or a pair of boots left in a tube costs your part of them an hour while they finish it, once a tube."
   },
   {
-   "name": "The Huntsman",
-   "form": "a tall man in green with an axe over his shoulder and a small wooden box under his arm; he walks, and he has never once run",
-   "tell": "Boot heels on glass, evenly spaced, never faster. When he's close he whistles.",
-   "caught": "He was sent for one heart, and he takes it from whoever is last: one blow, and it kills at any health unless something turns it aside. Then he has what he came for, until the box is empty again six hours on.",
-   "shake": "Any heart will do for a while. Leave a boss's where he'll find it and he stops to box it up: three hours, once a boss."
+   "name": "The Breadcrumb Birds",
+   "form": "small brown birds, a flock that fills the tube like smoke, eating anything left on the ground",
+   "tell": "Feathers on the glass ahead of you that weren't there a minute ago, and a sound behind like a page being torn, over and over.",
+   "caught": "The flock takes whatever is loose, and then what isn't. Everyone in it takes damage every round and can't see past arm's length, and nothing dropped in it is found again.",
+   "shake": "They stop for a trail. A day's food scattered along a tube costs your part of them an hour, once a tube."
   },
   {
-   "name": "The Midnight Coach",
-   "form": "a coach grown from a pumpkin, as wide as the tube, drawn by six rats the size of horses; nobody is driving it",
-   "tell": "A clock strikes somewhere back up the tube, once for every hour of lead you've lost since it last struck.",
-   "caught": "It doesn't stop. Everyone in the tube is run down for half their health and thrown clear behind it, and then it has to turn round, which in a tube takes it an hour.",
-   "shake": "It only keeps its shape in the dark. A tube lit from end to end, by spell or by flame, it won't enter until the light goes out."
+   "name": "The Tin Soldiers",
+   "form": "tin soldiers knee high, rank after rank, each on one leg and all in step",
+   "tell": "A drum. It's quiet, it never changes time, and at a hub you can feel it in the glass.",
+   "caught": "The front rank levels its bayonets and the rest walk over it. Everyone in it takes damage every round, and the ranks close behind anyone who pushes in.",
+   "shake": "They march to the drum. Something beating a different time in a hub puts your part of them out of step for three hours, once a hub."
   },
   {
-   "name": "The Thirteenth Fairy",
-   "form": "a small woman in a black travelling cloak who wasn't invited to the race and has come anyway, at a walk, with a spindle",
-   "tell": "Every clock the party owns runs slow, and every sharp thing they carry has a bead of blood on its point.",
-   "caught": "She touches whoever is last with the spindle and they sleep: a hundred hours, or until the floor ends, or until someone carries them out through a portal. Then she walks on after the next.",
-   "shake": "She stops wherever she's been made welcome. A place laid for her at a pitstop, a plate and a cup and a chair, costs her two hours, once a hub."
+   "name": "The Gingerbread Men",
+   "form": "gingerbread men by the thousand, running, each one laughing at whatever is behind it",
+   "tell": "The smell first, warm and sweet. Then the laughing, and the sound of a great many small feet.",
+   "caught": "They run up whoever is in the way and over the top. Everyone in it takes damage every round and moves at half speed under the weight of them; they break easily, and there are always more.",
+   "shake": "They run from anything that would eat them. Something hungry left in a hub, a pet or a summoned beast, holds your part of them back two hours, once a hub."
+  },
+  {
+   "name": "The Briar Hedge",
+   "form": "a hedge of briars growing down the tubes faster than a walk, thorns as long as fingers, and roses on it",
+   "tell": "Green on the glass behind you: shoots in the seams, a leaf, then a rose. They weren't there when you sat down.",
+   "caught": "It grows round whoever stops. Everyone in it takes damage every round and is held where they stand until they cut loose, and anyone who sleeps in it stays asleep.",
+   "shake": "It burns back. Fire set across a tube costs your part of it two hours while it grows through the ash, once a tube."
+  },
+  {
+   "name": "The Frog Princes",
+   "form": "frogs, a carpet of them a foot deep, every one wearing a small gold crown and asking to be kissed",
+   "tell": "Croaking, far off, in something that is almost words. Then the glass is wet underfoot.",
+   "caught": "They climb. Everyone in it takes poison damage every round from the skin of them, and the footing is gone: anyone who runs makes a Dexterity check or falls.",
+   "shake": "A promise holds them. Say aloud what you'll give them at the next hub and it buys an hour; break the promise and it costs two."
+  },
+  {
+   "name": "The Red Shoes",
+   "form": "red shoes, hundreds of pairs with nobody in them, dancing down the tube in time with each other",
+   "tell": "Heels on glass, a great many, in a rhythm you can almost place. Anyone tapping a foot has heard it.",
+   "caught": "They kick, and they look for feet. Everyone in it takes damage every round, and anyone who goes down in it gets up wearing a pair and can't stop moving until the shoes are cut off.",
+   "shake": "They stop for a better dancer. Anyone who dances in a hub for the length of a song holds your part of them there two hours, once a hub."
   }
  ]
 }
