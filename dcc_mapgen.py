@@ -6967,11 +6967,13 @@ FLOOR7_CFG = {
     "shut_chance": {"front": 0.0, "middle": 0.2, "back": 0.4},
     # What follows the race, a swarm with a part behind every party: its level,
     # the hours it starts behind them, its speed as a share of the pace, and
-    # the lead at which they notice it. A party it catches can break the part
-    # on them by taking `break` of the swarm's health off it, and the part
-    # re-forms `rally` hours behind.
+    # the lead at which they notice it. It is something to run from: a party
+    # it catches can break the part on them by taking `break` of the swarm's
+    # health off it, but that only buys `rally` hours, and the part re-forms
+    # whole. Every crawler it kills feeds it: `fed_levels` more levels and
+    # `fed_health` more of the break's health, for good.
     "pursuer": {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4,
-                "break": 0.25, "rally": 6},
+                "break": 0.25, "rally": 3, "fed_levels": 5, "fed_health": 0.1},
     "zero_tube_chance": 0.75,           # a hub's slowest tube is a zero tube this often
     # What a pitstop has, each rolled on its own per hub.
     "pitstop": {"safe_room": 0.75, "shop": 0.6, "guild": 0.2, "desperado": 0.25, "vanquisher": 0.25},
@@ -7021,8 +7023,9 @@ class Hub:
 class Pursuer:
     """What follows the race down the course: a swarm, one mob far over the
     floor's level as Floor 4's Station Mimic is, that splits at every hub so a
-    part of it is behind every party, in the tubes they took. A clock first,
-    and a fight a party can break out of. See pursuer_section."""
+    part of it is behind every party, in the tubes they took. Something to
+    run from: a party can break out of it, never kill it, and it grows with
+    every crawler it kills. See pursuer_section."""
     name: str
     form: str
     tell: str                      # what the party notices when it is close
@@ -7324,14 +7327,15 @@ def pursuer_section(fl: Floor7) -> List[str]:
     speed = "half the pace" if share == 0.5 else f"{share:.0%} of the pace"
     part = c["pursuer"]["break"]
     health = int(round(pursuer_build(p).hp * part))
-    breaks = max(1, int(round(1 / part)))
+    fed = c["pursuer"]["fed_levels"]
+    more = int(round(health * c["pursuer"]["fed_health"]))
     return [
         "## The Pursuer", "",
         "One swarm, behind the whole race. It pours down the chute and splits at every hub, a part "
         "of it down each tube a party took. The part behind you is yours to stay ahead of.", "",
         f"- **What it is:** {p.name}, Level {p.level}: {p.form}. One mob with one health bar, "
         f"however many parts it's in. The floor's own bosses stop at Level "
-        f"{c['boss_level']['floor']}; no one party is meant to kill it.",
+        f"{c['boss_level']['floor']}; this is something to run from.",
         f"- **Its start:** it comes down the chute {p.head_start} hours after your pod opens, and "
         f"takes every tube you took. Your lead starts at {p.head_start} hours.",
         f"- **How it moves:** at {speed} ({c['pace_kmh'] * share:g} km/h), and it never stops: it "
@@ -7349,15 +7353,18 @@ def pursuer_section(fl: Floor7) -> List[str]:
         "you start again with that tube's lead. A club or a guild hall is the same.",
         f"- **Caught anywhere else:** {p.caught}",
         f"- **Fighting through it:** the part on you is {part:.0%} of the swarm. Take {health:,} "
-        f"health off it and the part breaks: it falls back and re-forms "
-        f"{c['pursuer']['rally']} hours behind you. Or get out from under it: at a hub, the tube "
-        f"you go into shuts behind you and you have that tube's lead again; in a tube there's "
-        f"only forward, and it's on you until you break it or reach the hub.",
+        f"health off it and the part breaks: it falls back and re-forms, whole, "
+        f"{c['pursuer']['rally']} hours behind you. A break is a way out, not a wound: the swarm "
+        f"loses nothing by it. Or get out from under it: at a hub, the tube you go into shuts "
+        f"behind you and you have that tube's lead again; in a tube there's only forward, and "
+        f"it's on you until you break it or reach the hub.",
+        f"- **It feeds:** every crawler it kills, anywhere on the floor, makes it {fed} levels "
+        f"higher and adds {more:,} to the health it takes to break a part, for good. The rest of "
+        f"the race feeds it too: unless you're running the other parties, count one kill for "
+        f"every day of the countdown gone.",
         f"- **Shaking it:** {p.shake}",
-        f"- **The end of it:** it doesn't follow through the exit portals. Every break, by any "
-        f"party, comes off the one health bar: break it {breaks} times across the whole race and "
-        f"it's dead for everyone, and it drops a {boss_box('floor', fl.number)} to whoever broke "
-        f"it last.", ""]
+        "- **The end of it:** it doesn't follow through the exit portals, and that's the only "
+        "end it has. Nothing a party can do in a tube kills it.", ""]
 
 
 def tube_closed(fl: Floor7, hub: Hub, t: Tube) -> bool:

@@ -4804,8 +4804,10 @@ class Floor7Test(unittest.TestCase):
     sometimes shut on arrival. A swarm of Level 150 follows the race, a part
     of it behind every party: it starts 12 hours back and takes the party's
     tubes at half the pace; a tube's lead on it is the hours it stays shut plus
-    its hours at pace. A party it catches breaks the part on them by taking a
-    quarter of its health off, and the part re-forms 6 hours behind. Mobs and bosses are Floors
+    its hours at pace. It is something to run from: a party it catches breaks
+    the part on them by taking a quarter of its health off, which buys 3 hours
+    and costs the swarm nothing, and every crawler it kills makes it 5 levels
+    higher and a tenth harder to break. Nothing kills it. Mobs and bosses are Floors
     1 and 2's."""
 
     SIZES = {"small": (3, 5, 6), "medium": (5, 7, 9), "large": (7, 9, 12)}
@@ -4917,7 +4919,7 @@ class Floor7Test(unittest.TestCase):
         floor boss, and on the map."""
         cfg = mg.FLOOR7_CFG["pursuer"]
         self.assertEqual(cfg, {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4,
-                               "break": 0.25, "rally": 6})
+                               "break": 0.25, "rally": 3, "fed_levels": 5, "fed_health": 0.1})
         self.assertGreater(cfg["level"], mg.FLOOR7_CFG["boss_level"]["floor"])
         names = [p["name"] for p in mg.PURSUERS]
         self.assertEqual(len(set(names)), len(names))
@@ -4942,11 +4944,15 @@ class Floor7Test(unittest.TestCase):
             quarter = round(mg.pursuer_build(p).hp / 4)
             for line in ("One swarm, behind the whole race.",
                          f"- **What it is:** {p.name}, Level 150: {p.form}. One mob with one health "
-                         f"bar, however many parts it's in. The floor's own bosses stop at Level 99;",
+                         f"bar, however many parts it's in. The floor's own bosses stop at Level 99; "
+                         f"this is something to run from.",
                          f"- **Fighting through it:** the part on you is 25% of the swarm. Take "
                          f"{quarter:,} health off it and the part breaks: it falls back and "
-                         f"re-forms 6 hours behind you.",
-                         "break it 4 times across the whole race and it's dead for everyone,",
+                         f"re-forms, whole, 3 hours behind you. A break is a way out, not a wound:",
+                         f"- **It feeds:** every crawler it kills, anywhere on the floor, makes it "
+                         f"5 levels higher and adds {round(quarter / 10):,} to the health it takes "
+                         f"to break a part, for good.",
+                         "count one kill for every day of the countdown gone.",
                          "- **Its start:** it comes down the chute 12 hours after your pod opens,",
                          "- **How it moves:** at half the pace (2.5 km/h), and it never stops:",
                          "- **Your lead:** every tube's line gives its lead:",
@@ -4954,7 +4960,7 @@ class Floor7Test(unittest.TestCase):
                          "- **In a safe room:** it can't come in and it doesn't leave.",
                          f"- **Caught anywhere else:** {p.caught}",
                          f"- **Shaking it:** {p.shake}",
-                         f"it drops a {mg.boss_box('floor', 7)} to whoever broke it last."):
+                         "Nothing a party can do in a tube kills it."):
                 self.assertIn(line, part, where)
             beast = next(b for b in mg.floor_bestiary(fl) if b.name == p.name)
             self.assertEqual((beast.level, beast.tier, beast.where, beast.hp),
