@@ -1127,6 +1127,8 @@ class MapClickTest(unittest.TestCase):
                 for j, tube in enumerate(h.tubes):
                     wanted.append((lambda t, x, y, s=f"Lv {tube.threat} \u2192 {tube.to} ", f=inside:
                                    t.startswith(s) and f(x, y), ("hubs", i, "tubes", j)))
+            wanted.append((lambda t, x, y, s=f"Behind you: {fl.pursuer.name} ": t.startswith(s),
+                           ("pursuer",)))
             self._picks(res, "", wanted, where)
 
     def test_a_part_names_the_map_that_shows_it_up_close(self):
@@ -4790,12 +4792,19 @@ class Floor7Test(unittest.TestCase):
     measured by distance, walked at 5 km/h (3 mph). Threat 0 is an empty tube
     that runs about half the floor, 1 a puzzle gate, 2 ordinary mobs on a hike,
     3 a corridor of elites, 4 mobs and a lot of traps, 5 to 9 a boss from
-    neighborhood up to the floor's own, whose corridor reopens when the boss or
-    the party is dead. Bosses climb row by row: the chute and the first rows
-    neighborhood or borough, the middle borough to county, the last city to the
-    floor's own; a row repeats a tier only once it has used every one it can.
-    Tubes are one way and their labels plain; the lower the threat, the fewer
-    parties a tube takes. Mobs and bosses are Floors 1 and 2's."""
+    neighborhood up to the floor's own, whose corridor reopens a while after
+    the boss or the party is dead. Bosses climb row by row: the chute and the
+    first rows neighborhood or borough, the middle borough to county, the last
+    city to the floor's own; a row repeats a tier only once it has used every
+    one it can. Mobs climb too: Level 45 to 55 out of the chute, 66 to 78 out
+    of the last row, elites 8 higher. Tubes are one way and their labels plain;
+    the lower the threat, the fewer parties a tube takes. Every tube stays shut
+    behind a party, an hour for a zero tube up to 12 for the floor's own boss,
+    and from the middle or the back of the pack a fight or a boss corridor is
+    sometimes shut on arrival. A pursuer of Level 150 starts 12 hours behind
+    the party and follows its tubes at half the pace; a tube's lead on it is
+    the hours it stays shut plus its hours at pace. Mobs and bosses are Floors
+    1 and 2's."""
 
     SIZES = {"small": (3, 5, 6), "medium": (5, 7, 9), "large": (7, 9, 12)}
     USES = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
@@ -4803,6 +4812,171 @@ class Floor7Test(unittest.TestCase):
     # The boss corridors a row may hold, by its stage of the course: the chute
     # and row 1 always the first, then the course in thirds.
     STAGES = ([5, 6], [6, 7, 8], [7, 8, 9])
+    HOLD = {0: 1, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 8, 8: 10, 9: 12}
+    CLIMB = ((45, 55), (66, 78))
+    SHUT = {"front": 0.0, "middle": 0.2, "back": 0.4}
+
+    def test_mobs_climb_row_by_row(self):
+        """A tube's mobs are in its row's band, which runs from under the party
+        (65 to 73) out of the chute to over it out of the last row."""
+        self.assertEqual(mg.FLOOR7_CFG["mob_climb"], self.CLIMB)
+        bonus = mg.FLOOR7_CFG["elite_bonus"]
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            self.assertEqual(mg.row_band(0, fl.times), self.CLIMB[0], where)
+            self.assertEqual(mg.row_band(fl.times - 1, fl.times), self.CLIMB[1], where)
+            bands = [mg.row_band(leg, fl.times) for leg in range(fl.times)]
+            self.assertEqual(bands, sorted(bands), where)
+            self.assertEqual(len(set(bands)), len(bands), f"{where}: every row a step up")
+            for h in fl.hubs:
+                lo, hi = bands[h.leg]
+                for t in h.tubes:
+                    if t.mob:
+                        up = bonus if t.threat == 3 else 0
+                        a, b = t.level_range
+                        self.assertTrue(lo + up <= a < b <= hi + up, f"{where} {h.label}: {a}-{b}")
+                if h.leg:
+                    self.assertIn(f"Mobs in this row's tubes: Level {lo}–{hi}, and its elites "
+                                  f"{lo + bonus}–{hi + bonus}.", md, where)
+            self.assertIn("Mobs climb with the course too: Level 45–55 in the tubes out of the "
+                          "chute, 66–78 in the ones out of the last row, and an elite "
+                          "corridor's run 8 higher.", md, where)
+        ordinary, leader = mg.MOB_BUILDS["party_levels"]["7"]
+        self.assertLess(self.CLIMB[0][1], ordinary)
+        self.assertGreater(self.CLIMB[1][1], leader)
+
+    def test_every_tube_shuts_behind_a_party(self):
+        """The higher the threat, the longer; and a tube's lead on the pursuer is
+        that plus its hours at pace, the pursuer walking it at half the pace."""
+        self.assertEqual(mg.FLOOR7_CFG["hold"], self.HOLD)
+        self.assertEqual(list(self.HOLD.values()), sorted(self.HOLD.values()))
+        for (size, seed), res in self.floors.items():
+            md = res.markdown
+            for h in res.floor.hubs:
+                part = self._section(md, h)
+                for t in h.tubes:
+                    where = f"{size} seed {seed} {h.label} Lv {t.threat}"
+                    self.assertEqual(mg.tube_hold(t), self.HOLD[t.threat], where)
+                    self.assertEqual(mg.tube_lead(t), self.HOLD[t.threat] + mg.tube_hours(t), where)
+                    said = (f"it stays shut {self.HOLD[t.threat]} h after the boss or the party is "
+                            f"dead, then the boss respawns and it opens" if t.boss else
+                            f"{t.uses} use{'' if t.uses == 1 else 's'}, shut {self.HOLD[t.threat]} h "
+                            f"behind each")
+                    self.assertIn(f"{said}; lead +{mg.tube_lead(t)} h.", part, where)
+            for level, hold in self.HOLD.items():
+                if level < 5:
+                    self.assertTrue(re.search(rf"^\| {level} \| .+ \| {hold} h \| \d \|$", md, re.M), level)
+            self.assertIn("| 5, 6, 8, 10, 12 h by tier, from the end of the fight |", md)
+
+    def test_a_corridor_can_be_shut_on_arrival(self):
+        """From the front of the pack nothing is; from the middle or the back a
+        fight or a boss corridor sometimes has a party in it, and opens in no
+        more hours than it stays shut. A slow tube never is."""
+        self.assertEqual(mg.FLOOR7_CFG["shut_chance"], self.SHUT)
+        share = {}
+        for position, odds in self.SHUT.items():
+            shut = fights = 0
+            for seed in range(1, 31):
+                res = mg.generate(7, "medium", seed, images=False)
+                fl = res.floor
+                fl.position = position
+                waits = {}
+                for h in fl.hubs:
+                    for k, t in enumerate(h.tubes):
+                        wait = mg.tube_shut(fl, h, t)
+                        waits[h.label, k] = wait
+                        self.assertTrue(0 <= wait <= self.HOLD[t.threat], f"{position} seed {seed}")
+                        if t.threat < 3:
+                            self.assertEqual(wait, 0, f"{position} seed {seed}: a slow tube shut")
+                        else:
+                            fights += 1
+                            shut += wait > 0
+                        self.assertFalse(wait and mg.tube_closed(fl, h, t))
+                if seed < 4:
+                    again = mg.redraw_floor(res)
+                    count = sum(1 for w in waits.values() if w)
+                    self.assertEqual(again.markdown.count("**Shut when you arrive: a party went in "
+                                                          "ahead of you, and it opens in "), count)
+                    self.assertEqual(len(re.findall(r"  shut \d+h  ", dict(again.svgs)[""])), count)
+                    for h in fl.hubs:
+                        for k, t in enumerate(h.tubes):
+                            if waits[h.label, k]:
+                                self.assertIn(f"it opens in {waits[h.label, k]} h.**",
+                                              self._section(again.markdown, h))
+                    self.assertEqual("Now and then a fight or a boss corridor is shut" in again.markdown,
+                                     odds > 0, position)
+            share[position] = shut / fights
+            self.assertAlmostEqual(share[position], odds, delta=0.05, msg=position)
+        self.assertEqual(share["front"], 0)
+
+    def test_the_pursuer(self):
+        """One a floor, from the bank, Level 150 and 12 hours behind: in the
+        summary, in its own section before the course, in the Bestiary as a
+        floor boss, and on the map."""
+        cfg = mg.FLOOR7_CFG["pursuer"]
+        self.assertEqual(cfg, {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4})
+        self.assertGreater(cfg["level"], mg.FLOOR7_CFG["boss_level"]["floor"])
+        names = [p["name"] for p in mg.PURSUERS]
+        self.assertEqual(len(set(names)), len(names))
+        self.assertGreaterEqual(len(names), 8)
+        for p in mg.PURSUERS:
+            self.assertEqual(set(p), {"name", "form", "tell", "caught", "shake"}, p["name"])
+            self.assertTrue(all(v.strip() for v in p.values()), p["name"])
+            self.assertFalse(p["form"].endswith("."), p["name"])
+            for key in ("tell", "caught", "shake"):
+                self.assertTrue(p[key].endswith("."), f"{p['name']}: {key}")
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            p = fl.pursuer
+            bank = next(x for x in mg.PURSUERS if x["name"] == p.name)
+            self.assertEqual((p.form, p.tell, p.caught, p.shake),
+                             (bank["form"], bank["tell"], bank["caught"], bank["shake"]), where)
+            self.assertEqual((p.level, p.head_start), (150, 12), where)
+            self.assertIn(f"- **Behind you:** {p.name} (Level 150), 12 hours back and following the "
+                          f"tubes you take. See [The Pursuer](#the-pursuer).", md, where)
+            self.assertLess(md.index("## The Pursuer"), md.index("## The Course"), where)
+            part = md[md.index("## The Pursuer"):md.index("## The Course")]
+            for line in (f"- **What it is:** {p.name}, Level 150: {p.form}. The floor's own bosses "
+                         f"stop at Level 99;",
+                         "- **Its start:** it comes down the chute 12 hours after your pod opens,",
+                         "- **How it moves:** at half the pace (2.5 km/h), and it never stops:",
+                         "- **Your lead:** every tube's line gives its lead:",
+                         f"- **Signs:** {p.tell} The party notices at 4 hours of lead or less.",
+                         "- **In a safe room:** it can't come in and it doesn't leave.",
+                         f"- **Caught anywhere else:** {p.caught}",
+                         f"- **Shaking it:** {p.shake}",
+                         f"Killed, it drops a {mg.boss_box('floor', 7)}."):
+                self.assertIn(line, part, where)
+            beast = next(b for b in mg.floor_bestiary(fl) if b.name == p.name)
+            self.assertEqual((beast.level, beast.tier, beast.where),
+                             (150, "floor", "behind you, the whole course"), where)
+            self.assertIn(f"Behind you: {p.name} (Level 150), 12 h back,", dict(mg.floor_svgs(fl))[""])
+        seen = {mg.generate(7, "small", seed, images=False).floor.pursuer.name for seed in range(1, 60)}
+        self.assertEqual(seen, set(names), "every pursuer comes up")
+
+    def test_the_pursuer_is_dealt_on_its_own(self):
+        """Nothing else on the floor moved, and a floor file from before pursuers
+        gets the one a fresh build of its seed would."""
+        res = mg.generate(7, "medium", 4242, images=False)
+        base = mg.Generator7("medium", 4242, None).build()
+        bare = dataclasses.replace(res.floor, pursuer=None, other_crawlers=[])
+        self.assertEqual(mg._to_data(bare), mg._to_data(base))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f7" + mg.FLOOR_FILE_SUFFIX)
+            mg.save_floor_file(res, path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            del data["data"]["pursuer"]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            back = mg.open_floor_file(path)
+            self.assertEqual(back.markdown, res.markdown)
+            # One a DM has rewritten is kept.
+            data["data"]["pursuer"] = dict(mg._to_data(res.floor.pursuer), name="The Long Walk", level=200)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            mine = mg.open_floor_file(path)
+        self.assertIn("- **Behind you:** The Long Walk (Level 200), 12 hours back", mine.markdown)
 
     def _stage(self, leg, times):
         return self.STAGES[0 if leg < 2 else min(2, leg * 3 // times)]
@@ -4986,8 +5160,7 @@ class Floor7Test(unittest.TestCase):
                 for t in h.tubes:
                     if t.threat < 5:
                         self.assertEqual(t.uses, self.USES[t.threat], f"{size} seed {seed} {h.label}")
-            self.assertIn("one party at a time; it reopens when the boss or the party is dead, and "
-                          "the boss respawns", res.markdown)
+            self.assertIn("| one party at a time; the boss respawns when it opens |", res.markdown)
 
     def test_mobs_and_bosses_are_floors_1_and_2s(self):
         tags = list(mg.FLOOR_MOB_TAGS["1"])

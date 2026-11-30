@@ -2526,6 +2526,11 @@ def floor_bestiary(fl) -> List[MobBuild]:
             if t.mob:
                 mob(t.mob, t.level_range, where)
             boss(t.boss, where)
+    if isinstance(fl, Floor7) and fl.pursuer:
+        p = fl.pursuer
+        out.append(build_mob(p.name, p.level, "floor", where="behind you, the whole course",
+                             kind_from=p.form, description=p.form, default_kind="brute",
+                             sentence=True))
     for z in getattr(fl, "zones", None) or []:                     # floor 8
         for card in z.creatures:
             out.append(build_mob(creature_name(card.name), _middle(z.level_range),
@@ -6931,7 +6936,11 @@ def render6_svg(fl: Floor6) -> str:
 # ===========================================================================
 
 FLOOR7_CFG = {
-    "mob_band": (45, 65),               # what a tube's ordinary mobs run
+    "mob_band": (45, 78),               # what the tubes' ordinary mobs run, the whole course
+    # How that climbs: the band of a tube out of the chute, and of one out of
+    # the last row, with the rows between in step. A party is expected at 65
+    # to 73, so the first rows are under it and the last ones over.
+    "mob_climb": ((45, 55), (66, 78)),
     "elite_bonus": 8,                   # an elite corridor's mobs, over the band
     # A boss corridor's boss, by its threat level: neighborhood up to the
     # floor's own.
@@ -6953,6 +6962,15 @@ FLOOR7_CFG = {
     # boss corridor takes one at a time and opens again when the boss or the
     # party is dead.
     "uses": {0: 1, 1: 2, 2: 3, 3: 4, 4: 5},
+    # Hours a tube stays shut behind a party, by threat level: the higher, the
+    # longer. A boss corridor's run from the end of its fight.
+    "hold": {0: 1, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 8, 8: 10, 9: 12},
+    # How often a fight or a boss corridor is shut when the party reaches it,
+    # by where they started in the pack: a party went in just ahead of them.
+    "shut_chance": {"front": 0.0, "middle": 0.2, "back": 0.4},
+    # What follows the party: its level, the hours it starts behind them, its
+    # speed as a share of the pace, and the lead at which they notice it.
+    "pursuer": {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4},
     "zero_tube_chance": 0.75,           # a hub's slowest tube is a zero tube this often
     # What a pitstop has, each rolled on its own per hub.
     "pitstop": {"safe_room": 0.75, "shop": 0.6, "guild": 0.2, "desperado": 0.25, "vanquisher": 0.25},
@@ -6999,6 +7017,20 @@ class Hub:
 
 
 @dataclass
+class Pursuer:
+    """What follows the party down the course, in the tubes they took: far over
+    the floor's level, as Floor 4's Station Mimic is, and a clock rather than a
+    fight. See pursuer_section for how its chase is kept."""
+    name: str
+    form: str
+    tell: str                      # what the party notices when it is close
+    caught: str                    # what it does when it catches them
+    shake: str                     # what buys hours on it
+    level: int
+    head_start: int                # hours behind the party it starts
+
+
+@dataclass
 class Floor7:
     size: str
     name: str
@@ -7011,6 +7043,7 @@ class Floor7:
     seed: int
     number: int = 7
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    pursuer: Optional[Pursuer] = None
 
 
 class Generator7:
@@ -7064,8 +7097,9 @@ class Generator7:
         return Boss(name, tier, self.cfg["boss_level"][tier], form,
                     boss_mechanics(self.mech_decks, tier), self.corridors.draw(), False)
 
-    def band(self, elite: bool = False) -> Tuple[int, int]:
-        lo, hi = self.cfg["mob_band"]
+    def band(self, leg: int, elite: bool = False) -> Tuple[int, int]:
+        """A tube's mob levels: a few levels out of its row's band (row_band)."""
+        lo, hi = row_band(leg, self.sc["times"])
         a = self.rng.randint(lo, hi - 4)
         b = a + self.rng.randint(2, 4)
         bonus = self.cfg["elite_bonus"] if elite else 0
@@ -7126,7 +7160,7 @@ class Generator7:
             out.append(pick)
         return sorted(out + list(bosses))
 
-    def make_tube(self, level: int, to: str) -> Tube:
+    def make_tube(self, level: int, to: str, leg: int = 0) -> Tube:
         lo, hi = self.cfg["share"][level if level < 5 else "boss"]
         km = max(1, int(round(self.rng.uniform(lo, hi) * self.km)))
         t = Tube(f"Lv {level} → {to}", level, to, km, self.cfg["uses"].get(level, 0))
@@ -7137,7 +7171,7 @@ class Generator7:
             t.puzzle, t.puzzle_note = p["q"], p["note"]
         elif level in (2, 3, 4):
             t.mob = self.make_mob(elite=level == 3)
-            t.level_range = self.band(elite=level == 3)
+            t.level_range = self.band(leg, elite=level == 3)
             if level == 3:
                 t.note = self.elite_marks.draw()
             if level == 4:
@@ -7170,7 +7204,8 @@ class Generator7:
                 # first.
                 order = self.rng.sample(ahead, len(ahead))
                 dests = [order[i % len(order)] for i in range(n)]
-                hub.tubes = [self.make_tube(level, to) for level, to in zip(self.levels(bosses), dests)]
+                hub.tubes = [self.make_tube(level, to, leg)
+                             for level, to in zip(self.levels(bosses), dests)]
         position = self.rng.choices(["front", "middle", "back"], weights=[1, 2, 1])[0]
         return Floor7(size=self.size, name="The Great Race", days=self.days, choices=n, times=times,
                       position=position, hubs=[h for row in rows for h in row],
@@ -7216,6 +7251,95 @@ def boss_stages_text(times: int) -> str:
             f"twice.")
 
 
+def row_band(leg: int, times: int) -> Tuple[int, int]:
+    """The levels a row's ordinary mobs run, the chute being row 0: FLOOR7_CFG's
+    mob_climb from its first band to its last, in even steps. An elite
+    corridor's run elite_bonus higher."""
+    (a0, b0), (a1, b1) = FLOOR7_CFG["mob_climb"]
+    f = leg / max(1, times - 1)
+    return (int(round(a0 + (a1 - a0) * f)), int(round(b0 + (b1 - b0) * f)))
+
+
+def mob_climb_text(times: int) -> str:
+    (a0, b0), (a1, b1) = row_band(0, times), row_band(times - 1, times)
+    return (f"Mobs climb with the course too: Level {a0}–{b0} in the tubes out of the chute, "
+            f"{a1}–{b1} in the ones out of the last row, and an elite corridor's run "
+            f"{FLOOR7_CFG['elite_bonus']} higher.")
+
+
+def tube_hold(t: Tube) -> int:
+    """Hours a tube stays shut behind a party; a boss corridor's, after the fight."""
+    hold = FLOOR7_CFG["hold"]
+    return hold.get(t.threat, max(hold.values()))
+
+
+def tube_lead(t: Tube) -> int:
+    """Hours a tube puts between a party and its pursuer: the hours it stays
+    shut behind them, and the hours they gain by walking it at pace."""
+    slower = 1 / FLOOR7_CFG["pursuer"]["pace"] - 1
+    return tube_hold(t) + int(round(tube_hours(t) * slower))
+
+
+def tube_shut(fl: Floor7, hub: Hub, t: Tube) -> int:
+    """Hours until a fight or boss corridor opens, if a party went into it just
+    ahead of this one; 0 if it is open (or closed for good: see tube_closed).
+    Rolled per tube from the floor's seed, at the odds of the party's place in
+    the pack, so a change of place changes what is shut and nothing else."""
+    if t.threat < 3 or tube_closed(fl, hub, t):
+        return 0
+    k = next((i for i, x in enumerate(hub.tubes) if x is t), 0)
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|shut|{hub.label}|{k}")
+    roll, hours = rng.random(), rng.randint(1, tube_hold(t))
+    return hours if roll < FLOOR7_CFG["shut_chance"].get(fl.position, 0) else 0
+
+
+def add_pursuer(fl) -> None:
+    """Deal a Floor 7 what follows the party. On a stream of its own after the
+    floor is built, so nothing else moved, and a floor file from before
+    pursuers gets the one a fresh build of its seed would."""
+    if not isinstance(fl, Floor7) or fl.pursuer is not None:
+        return
+    c = FLOOR7_CFG["pursuer"]
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|pursuer")
+    p = rng.choice(PURSUERS)
+    fl.pursuer = Pursuer(p["name"], p["form"], p["tell"], p["caught"], p["shake"],
+                         c["level"], c["head_start"])
+
+
+def pursuer_section(fl: Floor7) -> List[str]:
+    """The chase, as a ledger a DM can keep: one number, the party's lead."""
+    p = fl.pursuer
+    if not p:
+        return []
+    c = FLOOR7_CFG
+    share = c["pursuer"]["pace"]
+    speed = "half the pace" if share == 0.5 else f"{share:.0%} of the pace"
+    return [
+        "## The Pursuer", "",
+        "Every party has one behind it. This is yours, and it's the reason to keep moving.", "",
+        f"- **What it is:** {p.name}, Level {p.level}: {p.form}. The floor's own bosses stop at "
+        f"Level {c['boss_level']['floor']}; this one isn't there to be beaten.",
+        f"- **Its start:** it comes down the chute {p.head_start} hours after your pod opens, and "
+        f"takes every tube you took. Your lead starts at {p.head_start} hours.",
+        f"- **How it moves:** at {speed} ({c['pace_kmh'] * share:g} km/h), and it never stops: it "
+        f"doesn't sleep, and nothing in a tube slows it. A tube that shut behind you holds it for "
+        f"as long as it would hold anyone, and one that closed for good holds it no longer than "
+        f"that.",
+        "- **Your lead:** every tube's line gives its lead: the hours it stays shut behind you, "
+        "plus the hours you gain on the thing by walking the tube at pace. Add it when you come "
+        "out. Take off every hour since the last tube that you spent not walking: a fight, a "
+        "puzzle, a shop, a night's sleep, a wait at a shut corridor. At nothing, it has you.",
+        f"- **Signs:** {p.tell} The party notices at {c['pursuer']['signs_at']} hours of lead or "
+        f"less.",
+        "- **In a safe room:** it can't come in and it doesn't leave. It waits at the door and "
+        "your lead is nothing; the tube you leave by shuts behind you as it does for anyone, so "
+        "you start again with that tube's lead. A club or a guild hall is the same.",
+        f"- **Caught anywhere else:** {p.caught}",
+        f"- **Shaking it:** {p.shake}",
+        f"- **The end of it:** it doesn't follow through the exit portals. Killed, it drops a "
+        f"{boss_box('floor', fl.number)}.", ""]
+
+
 def tube_closed(fl: Floor7, hub: Hub, t: Tube) -> bool:
     """Whether a tube is already closed when the party reaches its hub: the
     crawlers ahead of them in the pack have used it up. From the front of the
@@ -7235,12 +7359,14 @@ def position_text(fl: Floor7) -> str:
     where = fl.position if fl.position in ("front", "back") else "middle"
     if where == "front":
         return "the front of the pack. Every tube is open when you reach it."
+    shut = (" Now and then a fight or a boss corridor is shut for a few hours when you get there: "
+            "a party went in just ahead of you.")
     if where == "back":
         return (f"the back of the pack. Every zero tube is closed before you reach it, and so "
                 f"are the puzzle tubes of the first {half} rows: the crawlers ahead of you used "
-                f"them up.")
+                f"them up.{shut}")
     return (f"the middle of the pack. By the time you reach a hub in the first {half} rows its "
-            f"zero tube is closed: the crawlers ahead of you used it.")
+            f"zero tube is closed: the crawlers ahead of you used it.{shut}")
 
 
 def pitstop_parts(h: Hub, short: bool = False) -> List[str]:
@@ -7274,8 +7400,9 @@ def tube_length(t: Tube) -> str:
 
 def tube_uses(t: Tube) -> str:
     if t.boss or t.uses <= 0:
-        return "one party at a time; it reopens when the boss or the party is dead, and the boss respawns"
-    return f"{t.uses} use{'' if t.uses == 1 else 's'}"
+        return (f"one party at a time; it stays shut {tube_hold(t)} h after the boss or the party "
+                f"is dead, then the boss respawns and it opens")
+    return f"{t.uses} use{'' if t.uses == 1 else 's'}, shut {tube_hold(t)} h behind each"
 
 
 def tube_short(t: Tube) -> str:
@@ -7299,8 +7426,11 @@ def tube_lines(fl: Floor7, hub: Hub, t: Tube, indent: str = "  ") -> List[str]:
         head += " and then the puzzle"
     elif t.boss:
         head += " and then the fight"
-    head += f", {tube_uses(t)}."
-    closed = " **Closed when you arrive.**" if tube_closed(fl, hub, t) else ""
+    head += f", {tube_uses(t)}; lead +{tube_lead(t)} h."
+    wait = tube_shut(fl, hub, t)
+    closed = (" **Closed when you arrive.**" if tube_closed(fl, hub, t) else
+              f" **Shut when you arrive: a party went in ahead of you, and it opens in {wait} h.**"
+              if wait else "")
     o = []
     if t.boss:
         b = t.boss
@@ -7350,6 +7480,10 @@ def render7(fl: Floor7) -> str:
              f"{hours * pace:,} km of walking; every tube's hours are at that pace, with its "
              f"fight or puzzle on top.")
     o.append(f"- **Your start:** {position_text(fl)}")
+    if fl.pursuer:
+        o.append(f"- **Behind you:** {fl.pursuer.name} (Level {fl.pursuer.level}), "
+                 f"{fl.pursuer.head_start} hours back and following the tubes you take. See "
+                 f"[The Pursuer](#the-pursuer).")
     if zeros:
         o.append(f"- **The zero tubes:** {min(t.km for t in zeros)}–{max(t.km for t in zeros)} km each "
                  f"({min(tube_hours(t) for t in zeros)}–{max(tube_hours(t) for t in zeros)} hours at "
@@ -7366,16 +7500,21 @@ def render7(fl: Floor7) -> str:
     o.append("")
     o.append("Every tube's label says which it is.")
     o.append("")
-    o.append("| Lv | What's in it | How far | Uses |")
-    o.append("|---:|---|---|---|")
+    o.append("| Lv | What's in it | How far | Shut behind a party | Uses |")
+    o.append("|---:|---|---|---|---|")
     for level, what, how_long in THREAT_LEVELS:
-        o.append(f"| {level} | {what} | {how_long} | {c['uses'].get(int(level), 0)} |")
+        o.append(f"| {level} | {what} | {how_long} | {c['hold'][int(level)]} h | "
+                 f"{c['uses'].get(int(level), 0)} |")
     tiers = ", ".join(f"{lv} {tier}" for lv, tier in c["boss_tier"].items())
-    o.append(f"| 5–9 | A boss, by tier: {tiers}. | short: the fight | one party at a time; it "
-             f"reopens when the boss or the party is dead, and the boss respawns |")
+    held = ", ".join(f"{c['hold'][lv]}" for lv in c["boss_tier"])
+    o.append(f"| 5–9 | A boss, by tier: {tiers}. | short: the fight | {held} h by tier, from the "
+             f"end of the fight | one party at a time; the boss respawns when it opens |")
     o.append("")
     o.append(boss_stages_text(fl.times))
     o.append("")
+    o.append(mob_climb_text(fl.times))
+    o.append("")
+    o.extend(pursuer_section(fl))
     o.append("## The Course")
     o.append("")
     odds = c["pitstop"]
@@ -7398,6 +7537,11 @@ def render7(fl: Floor7) -> str:
             o.append(f"### Row {leg}")
             o.append("")
             o.append(f"Boss corridors in this row: {boss_stage_words(boss_stage(leg, fl.times))}.")
+            o.append("")
+            lo, hi = row_band(leg, fl.times)
+            bonus = c["elite_bonus"]
+            o.append(f"Mobs in this row's tubes: Level {lo}–{hi}, and its elites "
+                     f"{lo + bonus}–{hi + bonus}.")
             o.append("")
         for h in rows[leg]:
             if leg:
@@ -7443,7 +7587,7 @@ def render7_svg(fl: Floor7) -> str:
     CH = 76 + 15 * n
     RP = CH + 34
     W = max(800, PAD * 2 + PITCH * widest - (PITCH - CW))
-    H = HEADER + PAD + RP * (len(legs) + 1) + 70
+    H = HEADER + PAD + RP * (len(legs) + 1) + 88 + (18 if fl.pursuer else 0)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" font-family="Helvetica, Arial, sans-serif">',
          f'<rect width="{W}" height="{H}" fill="#f6f2ea"/>',
          _text(PAD, 32, f"Floor 7 — {fl.name}", size=22, weight="bold"),
@@ -7492,6 +7636,9 @@ def render7_svg(fl: Floor7) -> str:
             closed = tube_closed(fl, h, t)
             color = TUBE_COLORS["closed" if closed else tube_band(t)]
             uses = "reopens" if t.boss or t.uses <= 0 else f"×{t.uses}"
+            wait = tube_shut(fl, h, t)
+            if wait:
+                uses = f"shut {wait}h"
             o.append(_text(x + 10, ly, _fit(f"Lv {t.threat} → {t.to}  {t.km} km  {uses}  {tube_short(t)}", 40),
                            size=10, fill=color, style="text-decoration:line-through" if closed else ""))
             _hit(("hubs", i, "tubes", j), "rect", x + 6, ly - 11, CW - 12, 14)
@@ -7505,6 +7652,14 @@ def render7_svg(fl: Floor7) -> str:
                    "(Lv 5–9).  Struck through: closed when you arrive.", size=11))
     o.append(_text(PAD, ky + 18, f"Each line: level → where it comes out, km (at {FLOOR7_CFG['pace_kmh']} km/h), "
                    "parties it takes (×) or that it reopens, and what's in it. Rows run top to bottom.", size=11, fill="#555"))
+    o.append(_text(PAD, ky + 36, "Shut 3h: a party went in just ahead of you, and it opens in 3 hours.",
+                   size=11, fill="#555"))
+    if fl.pursuer:
+        p = fl.pursuer
+        o.append(_text(PAD, ky + 54, f"Behind you: {p.name} (Level {p.level}), {p.head_start} h back, "
+                       "in the tubes you took. A tube's lead is its hours shut plus its hours at pace.",
+                       size=11, fill="#8a1a1a"))
+        _hit(("pursuer",), "rect", PAD, ky + 43, W - 2 * PAD, 15)
     o.append("</svg>")
     return "\n".join(o)
 
@@ -10299,6 +10454,8 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
     if floor == 8:
         add_creatures(fl)
         add_race_home(fl)
+    if floor == 7:
+        add_pursuer(fl)
 
     # Other crawlers are dealt on their own rng stream, after the floor is
     # built, so every floor can carry a campaign roster through one code path
@@ -10552,6 +10709,8 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
     if number == 8 and isinstance(getattr(fl, "zones", None), list):
         add_creatures(fl)           # or before Floor 8's cards had rarities,
         add_race_home(fl)           # or before Phase 3
+    if number == 7 and isinstance(getattr(fl, "hubs", None), list):
+        add_pursuer(fl)             # or before Floor 7 had a pursuer
     boss_stairs = bool(data.get("boss_stairs", True))
     try:
         text = _render_floor(fl, number)
