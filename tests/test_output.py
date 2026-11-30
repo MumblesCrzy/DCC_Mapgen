@@ -1127,7 +1127,7 @@ class MapClickTest(unittest.TestCase):
                 for j, tube in enumerate(h.tubes):
                     wanted.append((lambda t, x, y, s=f"Lv {tube.threat} \u2192 {tube.to} ", f=inside:
                                    t.startswith(s) and f(x, y), ("hubs", i, "tubes", j)))
-            wanted.append((lambda t, x, y, s=f"Behind you: {fl.pursuer.name} ": t.startswith(s),
+            wanted.append((lambda t, x, y, s=f"Janitors: {fl.pursuer.name} ": t.startswith(s),
                            ("pursuer",)))
             self._picks(res, "", wanted, where)
 
@@ -4801,13 +4801,12 @@ class Floor7Test(unittest.TestCase):
     the lower the threat, the fewer parties a tube takes. Every tube stays shut
     behind a party, an hour for a zero tube up to 12 for the floor's own boss,
     and from the middle or the back of the pack a fight or a boss corridor is
-    sometimes shut on arrival. A swarm of Level 150 follows the race, a part
-    of it behind every party: it starts 12 hours back and takes the party's
-    tubes at half the pace; a tube's lead on it is the hours it stays shut plus
-    its hours at pace. It is something to run from: a party it catches breaks
-    the part on them by taking a quarter of its health off, which buys 3 hours
-    and costs the swarm nothing, and every crawler it kills makes it 5 levels
-    higher and a tenth harder to break. Nothing kills it. Mobs and bosses are Floors
+    sometimes shut on arrival. The janitor mob is a swarm: it comes down the
+    chute at hour 12 and goes down every tube at once at half the pace, each
+    tube's mouth holding it for the hours the tube stays shut, so its front is
+    at a hub by the shortest way in. It starts at Level 40 and grows 12 levels
+    a day, 2 for a boss left dead and 5 for a crawler eaten; a quarter of its
+    health breaks it off a party for 3 hours, and nothing kills it. Mobs and bosses are Floors
     1 and 2's."""
 
     SIZES = {"small": (3, 5, 6), "medium": (5, 7, 9), "large": (7, 9, 12)}
@@ -4850,8 +4849,7 @@ class Floor7Test(unittest.TestCase):
         self.assertGreater(self.CLIMB[1][1], leader)
 
     def test_every_tube_shuts_behind_a_party(self):
-        """The higher the threat, the longer; and a tube's lead on the pursuer is
-        that plus its hours at pace, the pursuer walking it at half the pace."""
+        """The higher the threat, the longer."""
         self.assertEqual(mg.FLOOR7_CFG["hold"], self.HOLD)
         self.assertEqual(list(self.HOLD.values()), sorted(self.HOLD.values()))
         for (size, seed), res in self.floors.items():
@@ -4861,16 +4859,49 @@ class Floor7Test(unittest.TestCase):
                 for t in h.tubes:
                     where = f"{size} seed {seed} {h.label} Lv {t.threat}"
                     self.assertEqual(mg.tube_hold(t), self.HOLD[t.threat], where)
-                    self.assertEqual(mg.tube_lead(t), self.HOLD[t.threat] + mg.tube_hours(t), where)
                     said = (f"it stays shut {self.HOLD[t.threat]} h after the boss or the party is "
                             f"dead, then the boss respawns and it opens" if t.boss else
                             f"{t.uses} use{'' if t.uses == 1 else 's'}, shut {self.HOLD[t.threat]} h "
                             f"behind each")
-                    self.assertIn(f"{said}; lead +{mg.tube_lead(t)} h.", part, where)
+                    self.assertIn(f"{said}; janitors in at hour ", part, where)
             for level, hold in self.HOLD.items():
                 if level < 5:
-                    self.assertTrue(re.search(rf"^\| {level} \| .+ \| {hold} h \| \d \|$", md, re.M), level)
+                    self.assertTrue(re.search(rf"^[|] {level} [|] .+ [|] {hold} h [|] [0-9] [|]$", md, re.M), level)
             self.assertIn("| 5, 6, 8, 10, 12 h by tier, from the end of the fight |", md)
+
+    def test_the_janitors_clock(self):
+        """Down the chute at hour 12, then every tube at once: into a tube when
+        its mouth has held them its shut hours, out after twice its hours at
+        pace, and at a hub by the first tube to get them there."""
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            clock = mg.swarm_clock(fl)
+            self.assertEqual(clock["Start"], 12, where)
+            best = {}
+            for h in fl.hubs:
+                part = self._section(md, h)
+                for t in h.tubes:
+                    went_in = clock[h.label] + self.HOLD[t.threat]
+                    came_out = went_in + 2 * mg.tube_hours(t)
+                    self.assertEqual(mg.tube_swarm(fl, h, t), (went_in, came_out), where)
+                    self.assertIn(f"; janitors in at hour {went_in}, out at hour {came_out}.", part, where)
+                    best[t.to] = min(best.get(t.to, came_out), came_out)
+                if h.leg:
+                    late = ", after the floor has ended" if clock[h.label] >= fl.days * 24 else ""
+                    self.assertIn(f"- **Janitors:** their front is here at hour {clock[h.label]} "
+                                  f"(day {clock[h.label] // 24 + 1}{late}).", part, where)
+                else:
+                    self.assertIn("- **Janitors:** down the chute at hour 12.", part, where)
+            for label, hour in best.items():
+                self.assertEqual(clock[label], hour, f"{where} {label}")
+            rows = self._rows(fl)
+            first = [min(clock[h.label] for h in row) for row in rows] + [clock["Exit"]]
+            self.assertEqual(first, sorted(set(first)), f"{where}: row by row")
+            self.assertLess(clock["Exit"], fl.days * 24, f"{where}: there before the floor ends")
+            svg = dict(mg.floor_svgs(fl))[""]
+            for label, hour in clock.items():
+                self.assertIn(f">janitors: hour {hour}<", svg, f"{where} {label}")
+            self.assertEqual(svg.count(">janitors: hour "), len(clock), where)
 
     def test_a_corridor_can_be_shut_on_arrival(self):
         """From the front of the pack nothing is; from the middle or the back a
@@ -4913,14 +4944,27 @@ class Floor7Test(unittest.TestCase):
             self.assertAlmostEqual(share[position], odds, delta=0.05, msg=position)
         self.assertEqual(share["front"], 0)
 
-    def test_the_pursuer(self):
-        """One a floor, from the bank, Level 150 and 12 hours behind: in the
-        summary, in its own section before the course, in the Bestiary as a
-        floor boss, and on the map."""
+    def test_a_zero_tubes_far_end_is_usually_the_janitors_first(self):
+        """Walk a zero tube and the hub it comes out in has mostly been theirs
+        for a long time; but not always, where no faster tube leads there."""
+        theirs = clear = 0
+        for res in self.floors.values():
+            fl = res.floor
+            clock = mg.swarm_clock(fl)
+            for t in fl.hubs[0].tubes:
+                if t.threat == 0:
+                    theirs += clock[t.to] < mg.tube_hours(t)
+                    clear += clock[t.to] >= mg.tube_hours(t)
+        self.assertTrue(theirs and clear, (theirs, clear))
+
+    def test_the_janitor_mob(self):
+        """One a floor, from the bank: a swarm, Level 40 and growing 12 a day, in
+        the summary, in its own section before the course with its health by
+        day, in the Bestiary as a mob, and on the map."""
         cfg = mg.FLOOR7_CFG["pursuer"]
-        self.assertEqual(cfg, {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4,
-                               "break": 0.25, "rally": 3, "fed_levels": 5, "fed_health": 0.1})
-        self.assertGreater(cfg["level"], mg.FLOOR7_CFG["boss_level"]["floor"])
+        self.assertEqual(cfg, {"level": 40, "per_day": 12, "head_start": 12, "pace": 0.5,
+                               "signs_at": 4, "break": 0.25, "rally": 3, "fed_boss": 2,
+                               "fed_crawler": 5, "points": 9})
         names = [p["name"] for p in mg.PURSUERS]
         self.assertEqual(len(set(names)), len(names))
         self.assertGreaterEqual(len(names), 8)
@@ -4936,43 +4980,54 @@ class Floor7Test(unittest.TestCase):
             bank = next(x for x in mg.PURSUERS if x["name"] == p.name)
             self.assertEqual((p.form, p.tell, p.caught, p.shake),
                              (bank["form"], bank["tell"], bank["caught"], bank["shake"]), where)
-            self.assertEqual((p.level, p.head_start), (150, 12), where)
-            self.assertIn(f"- **Behind you:** {p.name} (Level 150), 12 hours back and following the "
-                          f"tubes you take. See [The Pursuer](#the-pursuer).", md, where)
-            self.assertLess(md.index("## The Pursuer"), md.index("## The Course"), where)
-            part = md[md.index("## The Pursuer"):md.index("## The Course")]
-            quarter = round(mg.pursuer_build(p).hp / 4)
-            for line in ("One swarm, behind the whole race.",
-                         f"- **What it is:** {p.name}, Level 150: {p.form}. One mob with one health "
-                         f"bar, however many parts it's in. The floor's own bosses stop at Level 99; "
-                         f"this is something to run from.",
-                         f"- **Fighting through it:** the part on you is 25% of the swarm. Take "
-                         f"{quarter:,} health off it and the part breaks: it falls back and "
-                         f"re-forms, whole, 3 hours behind you. A break is a way out, not a wound:",
-                         f"- **It feeds:** every crawler it kills, anywhere on the floor, makes it "
-                         f"5 levels higher and adds {round(quarter / 10):,} to the health it takes "
-                         f"to break a part, for good.",
-                         "count one kill for every day of the countdown gone.",
-                         "- **Its start:** it comes down the chute 12 hours after your pod opens,",
-                         "- **How it moves:** at half the pace (2.5 km/h), and it never stops:",
-                         "- **Your lead:** every tube's line gives its lead:",
-                         f"- **Signs:** {p.tell} The party notices at 4 hours of lead or less.",
-                         "- **In a safe room:** it can't come in and it doesn't leave.",
-                         f"- **Caught anywhere else:** {p.caught}",
+            self.assertEqual((p.level, p.head_start), (40, 12), where)
+            clock = mg.swarm_clock(fl)
+            self.assertIn(f"- **Janitor mob:** {p.name} (Level 40, and growing): a swarm that comes "
+                          f"down the chute at hour 12 and fills every tube. Its front is at the exit "
+                          f"portals by hour {clock['Exit']}. See [The Janitors](#the-janitors).", md, where)
+            self.assertLess(md.index("## The Janitors"), md.index("## The Course"), where)
+            part = md[md.index("## The Janitors"):md.index("## The Course")]
+            for line in (f"- **What it is:** {p.name}: {p.form}. A janitor mob, Level 40 when it "
+                         f"starts; one mob with one health bar, however many tubes it's in. Nothing "
+                         f"kills it.",
+                         "- **Its clock:** it comes down the chute at hour 12 and goes down every "
+                         "tube at once,",
+                         "It moves at half the pace (2.5 km/h) and never stops.",
+                         "- **Behind the front:** everything the front has passed is the swarm.",
+                         f"and at the exit portals by hour {clock['Exit']},",
+                         f"- **Signs:** {p.tell} The party notices when the front is 4 hours off or "
+                         f"less.",
+                         f"- **In it:** {p.caught}",
+                         "- **Breaking out:** take a quarter of its health off it and it falls back "
+                         "from round you for 3 hours, then closes in again.",
+                         "- **Safe rooms:** it can't come into a safe room, a club or a guild hall,",
+                         "- **It feeds:** it grows 12 levels a day on what the race leaves behind.",
+                         "2 levels for every boss left dead in its corridor, and 5 for every crawler "
+                         "it eats.",
                          f"- **Shaking it:** {p.shake}",
-                         "Nothing a party can do in a tube kills it."):
+                         "it doesn't follow through the exit portals, and that's the only end it has."):
                 self.assertIn(line, part, where)
+            days = mg.pursuer_days(fl)
+            self.assertEqual([(d, lv) for d, lv, _ in days],
+                             [(d, 40 + 12 * (d - 1)) for d in range(1, fl.days + 1)], where)
+            healths = [hp for _, _, hp in days]
+            self.assertEqual(healths, sorted(set(healths)), f"{where}: harder to break every day")
+            for d, lv, hp in days:
+                self.assertIn(f"| {d} | {lv} | {hp:,} |", part, where)
+                self.assertEqual(hp, round(mg.pursuer_health(p, lv) / 4), where)
             beast = next(b for b in mg.floor_bestiary(fl) if b.name == p.name)
-            self.assertEqual((beast.level, beast.tier, beast.where, beast.hp),
-                             (150, "floor", "behind every party, the whole course",
-                              mg.pursuer_build(p).hp), where)
-            self.assertIn(f"Behind you: {p.name} (Level 150), 12 h back,", dict(mg.floor_svgs(fl))[""])
+            self.assertEqual((beast.level, beast.tier, beast.where, beast.poor),
+                             (40, "mob", "every tube, behind the race", ""), where)
+            self.assertEqual(beast.hp, mg.pursuer_health(p, 40), where)
+            self.assertEqual(sum(beast.stats.values()), 5 * mg.MOB_BUILDS["base"] + 9 * 40, where)
+            self.assertIn(f"Janitors: {p.name} (Level 40, and growing), a swarm in every tube from "
+                          f"hour 12.", dict(mg.floor_svgs(fl))[""])
         seen = {mg.generate(7, "small", seed, images=False).floor.pursuer.name for seed in range(1, 60)}
-        self.assertEqual(seen, set(names), "every pursuer comes up")
+        self.assertEqual(seen, set(names), "every swarm comes up")
 
-    def test_the_pursuer_is_dealt_on_its_own(self):
-        """Nothing else on the floor moved, and a floor file from before pursuers
-        gets the one a fresh build of its seed would."""
+    def test_the_janitor_mob_is_dealt_on_its_own(self):
+        """Nothing else on the floor moved, and a floor file from before it gets
+        the one a fresh build of its seed would."""
         res = mg.generate(7, "medium", 4242, images=False)
         base = mg.Generator7("medium", 4242, None).build()
         bare = dataclasses.replace(res.floor, pursuer=None, other_crawlers=[])
@@ -4987,12 +5042,16 @@ class Floor7Test(unittest.TestCase):
                 json.dump(data, f)
             back = mg.open_floor_file(path)
             self.assertEqual(back.markdown, res.markdown)
-            # One a DM has rewritten is kept.
-            data["data"]["pursuer"] = dict(mg._to_data(res.floor.pursuer), name="The Long Walk", level=200)
+            # One a DM has rewritten is kept, and its clock goes by its own start.
+            data["data"]["pursuer"] = dict(mg._to_data(res.floor.pursuer), name="The Long Walk",
+                                           level=60, head_start=30)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f)
             mine = mg.open_floor_file(path)
-        self.assertIn("- **Behind you:** The Long Walk (Level 200), 12 hours back", mine.markdown)
+        self.assertIn("- **Janitor mob:** The Long Walk (Level 60, and growing): a swarm that comes "
+                      "down the chute at hour 30", mine.markdown)
+        self.assertEqual(mg.swarm_clock(mine.floor)["Exit"], mg.swarm_clock(res.floor)["Exit"] + 18)
+        self.assertIn("| 2 | 72 | ", mine.markdown)
 
     def _stage(self, leg, times):
         return self.STAGES[0 if leg < 2 else min(2, leg * 3 // times)]

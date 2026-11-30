@@ -6965,15 +6965,15 @@ FLOOR7_CFG = {
     # How often a fight or a boss corridor is shut when the party reaches it,
     # by where they started in the pack: a party went in just ahead of them.
     "shut_chance": {"front": 0.0, "middle": 0.2, "back": 0.4},
-    # What follows the race, a swarm with a part behind every party: its level,
-    # the hours it starts behind them, its speed as a share of the pace, and
-    # the lead at which they notice it. It is something to run from: a party
-    # it catches can break the part on them by taking `break` of the swarm's
-    # health off it, but that only buys `rally` hours, and the part re-forms
-    # whole. Every crawler it kills feeds it: `fed_levels` more levels and
-    # `fed_health` more of the break's health, for good.
-    "pursuer": {"level": 150, "head_start": 12, "pace": 0.5, "signs_at": 4,
-                "break": 0.25, "rally": 3, "fed_levels": 5, "fed_health": 0.1},
+    # The janitor mob, a swarm that fills every tube behind the race: the level
+    # it starts at and the levels a day it grows on what the race leaves; the
+    # hour it comes down the chute; its speed as a share of the pace; how many
+    # hours off its front is noticed; the share of its health that breaks it
+    # off a party, and the hours that buys; the levels a boss left dead or a
+    # crawler eaten adds; and its stat points a level, a floor boss's, since
+    # it is thousands of mobs and not one.
+    "pursuer": {"level": 40, "per_day": 12, "head_start": 12, "pace": 0.5, "signs_at": 4,
+                "break": 0.25, "rally": 3, "fed_boss": 2, "fed_crawler": 5, "points": 9},
     "zero_tube_chance": 0.75,           # a hub's slowest tube is a zero tube this often
     # What a pitstop has, each rolled on its own per hub.
     "pitstop": {"safe_room": 0.75, "shop": 0.6, "guild": 0.2, "desperado": 0.25, "vanquisher": 0.25},
@@ -7021,18 +7021,17 @@ class Hub:
 
 @dataclass
 class Pursuer:
-    """What follows the race down the course: a swarm, one mob far over the
-    floor's level as Floor 4's Station Mimic is, that splits at every hub so a
-    part of it is behind every party, in the tubes they took. Something to
+    """Floor 7's janitor mob: a swarm that comes down the chute behind the race
+    and fills every tube, on a clock of its own (swarm_clock). Something to
     run from: a party can break out of it, never kill it, and it grows with
-    every crawler it kills. See pursuer_section."""
+    everything it eats. See pursuer_section."""
     name: str
     form: str
     tell: str                      # what the party notices when it is close
     caught: str                    # what it does when it catches them
     shake: str                     # what buys hours on it
-    level: int
-    head_start: int                # hours behind the party it starts
+    level: int                     # when it starts; it grows by the day
+    head_start: int                # the hour of the countdown it comes down the chute
 
 
 @dataclass
@@ -7278,11 +7277,32 @@ def tube_hold(t: Tube) -> int:
     return hold.get(t.threat, max(hold.values()))
 
 
-def tube_lead(t: Tube) -> int:
-    """Hours a tube puts between a party and its pursuer: the hours it stays
-    shut behind them, and the hours they gain by walking it at pace."""
-    slower = 1 / FLOOR7_CFG["pursuer"]["pace"] - 1
-    return tube_hold(t) + int(round(tube_hours(t) * slower))
+def hour_day(hour: int) -> str:
+    """ "day 2" for hour 30 of a countdown."""
+    return f"day {hour // 24 + 1}"
+
+
+def swarm_clock(fl: Floor7) -> dict:
+    """The hour of the countdown the janitors' front reaches every hub, and the
+    exit ("Exit"), by hub label. They come down the chute at their head start
+    and go down every tube at once, as a crawler would but for the uses: a
+    tube's mouth holds them for the hours it stays shut, and they walk it at
+    their share of the pace. A hub is theirs by the shortest way into it, which
+    is nearly always a boss corridor."""
+    p = fl.pursuer
+    clock = {fl.hubs[0].label: p.head_start if p else 0} if fl.hubs else {}
+    for h in fl.hubs:                              # in row order: a tube only leads on
+        for t in h.tubes:
+            out = tube_swarm(fl, h, t, clock)[1]
+            clock[t.to] = min(clock.get(t.to, out), out)
+    return clock
+
+
+def tube_swarm(fl: Floor7, hub: Hub, t: Tube, clock: Optional[dict] = None) -> Tuple[int, int]:
+    """The hours the janitors' front goes into a tube and comes out of it."""
+    clock = swarm_clock(fl) if clock is None else clock
+    went_in = clock[hub.label] + tube_hold(t)
+    return went_in, went_in + int(round(tube_hours(t) / FLOOR7_CFG["pursuer"]["pace"]))
 
 
 def tube_shut(fl: Floor7, hub: Hub, t: Tube) -> int:
@@ -7299,9 +7319,9 @@ def tube_shut(fl: Floor7, hub: Hub, t: Tube) -> int:
 
 
 def add_pursuer(fl) -> None:
-    """Deal a Floor 7 what follows the party. On a stream of its own after the
-    floor is built, so nothing else moved, and a floor file from before
-    pursuers gets the one a fresh build of its seed would."""
+    """Deal a Floor 7 its janitor mob. On a stream of its own after the floor
+    is built, so nothing else moved, and a floor file from before it gets the
+    one a fresh build of its seed would."""
     if not isinstance(fl, Floor7) or fl.pursuer is not None:
         return
     c = FLOOR7_CFG["pursuer"]
@@ -7312,59 +7332,84 @@ def add_pursuer(fl) -> None:
 
 
 def pursuer_build(p: Pursuer) -> MobBuild:
-    """The swarm's stat block: a floor boss at its level."""
-    return build_mob(p.name, p.level, "floor", where="behind every party, the whole course",
-                     kind_from=p.form, description=p.form, default_kind="brute", sentence=True)
+    """The swarm's stat block at the level it starts: a mob, not a boss, but on
+    a floor boss's points, being thousands of mobs."""
+    return build_mob(p.name, p.level, "mob", where="every tube, behind the race",
+                     kind_from=p.form, description=f"Janitor mob. {p.form}", default_kind="brute",
+                     sentence=True, well_built=True, per_level=FLOOR7_CFG["pursuer"]["points"])
+
+
+def pursuer_health(p: Pursuer, level: int) -> int:
+    """Its health at a level: its build's Constitution, grown in step."""
+    base, con = MOB_BUILDS["base"], pursuer_build(p).stats["CON"]
+    grown = base + int(round((con - base) * level / max(1, p.level)))
+    return grown * CRAWLER_STATS["knobs"]["hp_per_con"]
+
+
+def pursuer_days(fl: Floor7) -> List[Tuple[int, int, int]]:
+    """Day by day: the swarm's level on what the race leaves it, and the health
+    it takes to break it off a party."""
+    c, p = FLOOR7_CFG["pursuer"], fl.pursuer
+    out = []
+    for day in range(1, fl.days + 1):
+        level = p.level + c["per_day"] * (day - 1)
+        out.append((day, level, int(round(pursuer_health(p, level) * c["break"]))))
+    return out
 
 
 def pursuer_section(fl: Floor7) -> List[str]:
-    """The chase, as a ledger a DM can keep: one number, the party's lead."""
+    """The janitors: their clock, what being in them is, and how they grow."""
     p = fl.pursuer
     if not p:
         return []
     c = FLOOR7_CFG
-    share = c["pursuer"]["pace"]
-    speed = "half the pace" if share == 0.5 else f"{share:.0%} of the pace"
-    part = c["pursuer"]["break"]
-    health = int(round(pursuer_build(p).hp * part))
-    fed = c["pursuer"]["fed_levels"]
-    more = int(round(health * c["pursuer"]["fed_health"]))
-    return [
-        "## The Pursuer", "",
-        "One swarm, behind the whole race. It pours down the chute and splits at every hub, a part "
-        "of it down each tube a party took. The part behind you is yours to stay ahead of.", "",
-        f"- **What it is:** {p.name}, Level {p.level}: {p.form}. One mob with one health bar, "
-        f"however many parts it's in. The floor's own bosses stop at Level "
-        f"{c['boss_level']['floor']}; this is something to run from.",
-        f"- **Its start:** it comes down the chute {p.head_start} hours after your pod opens, and "
-        f"takes every tube you took. Your lead starts at {p.head_start} hours.",
-        f"- **How it moves:** at {speed} ({c['pace_kmh'] * share:g} km/h), and it never stops: it "
-        f"doesn't sleep, and nothing in a tube slows it. A tube that shut behind you holds it for "
-        f"as long as it would hold anyone, and one that closed for good holds it no longer than "
-        f"that.",
-        "- **Your lead:** every tube's line gives its lead: the hours it stays shut behind you, "
-        "plus the hours you gain on the thing by walking the tube at pace. Add it when you come "
-        "out. Take off every hour since the last tube that you spent not walking: a fight, a "
-        "puzzle, a shop, a night's sleep, a wait at a shut corridor. At nothing, it has you.",
-        f"- **Signs:** {p.tell} The party notices at {c['pursuer']['signs_at']} hours of lead or "
+    k = c["pursuer"]
+    speed = "half the pace" if k["pace"] == 0.5 else f"{k['pace']:.0%} of the pace"
+    clock = swarm_clock(fl)
+    last = max(h.leg for h in fl.hubs)
+    reach = min(clock[h.label] for h in fl.hubs if h.leg == last)
+    o = [
+        "## The Janitors", "",
+        "This floor's janitor mob is a swarm, and it doesn't wait for the race to end. It comes "
+        "down the chute behind the pods and fills every tube, eating what the race leaves, and it "
+        "grows on it.", "",
+        f"- **What it is:** {p.name}: {p.form}. A janitor mob, Level {p.level} when it starts; one "
+        f"mob with one health bar, however many tubes it's in. Nothing kills it.",
+        f"- **Its clock:** it comes down the chute at hour {p.head_start} and goes down every tube "
+        f"at once, by a crawler's rules but for one: a tube's mouth holds it for the hours that "
+        f"tube stays shut, it goes one way, and it never uses a tube up. It moves at {speed} "
+        f"({c['pace_kmh'] * k['pace']:g} km/h) and never stops. Each hub's line gives the hour "
+        f"its front gets there, and each tube's the hours it goes in and comes out.",
+        f"- **Behind the front:** everything the front has passed is the swarm. It takes the "
+        f"shortest way into every hub, so it's in the last row by hour {reach} and at the exit "
+        f"portals by hour {clock['Exit']}, and the far end of a long tube is mostly in it days "
+        f"before anyone walking that tube is: the hub's hour says. Come out of a tube after the "
+        f"hub's hour and you come out into it.",
+        f"- **Signs:** {p.tell} The party notices when the front is {k['signs_at']} hours off or "
         f"less.",
-        "- **In a safe room:** it can't come in and it doesn't leave. It waits at the door and "
-        "your lead is nothing; the tube you leave by shuts behind you as it does for anyone, so "
-        "you start again with that tube's lead. A club or a guild hall is the same.",
-        f"- **Caught anywhere else:** {p.caught}",
-        f"- **Fighting through it:** the part on you is {part:.0%} of the swarm. Take {health:,} "
-        f"health off it and the part breaks: it falls back and re-forms, whole, "
-        f"{c['pursuer']['rally']} hours behind you. A break is a way out, not a wound: the swarm "
-        f"loses nothing by it. Or get out from under it: at a hub, the tube you go into shuts "
-        f"behind you and you have that tube's lead again; in a tube there's only forward, and "
-        f"it's on you until you break it or reach the hub.",
-        f"- **It feeds:** every crawler it kills, anywhere on the floor, makes it {fed} levels "
-        f"higher and adds {more:,} to the health it takes to break a part, for good. The rest of "
-        f"the race feeds it too: unless you're running the other parties, count one kill for "
-        f"every day of the countdown gone.",
+        f"- **In it:** {p.caught}",
+        f"- **Breaking out:** take a quarter of its health off it and it falls back from round "
+        f"you for {k['rally']} hours, then closes in again. A break is a way out, not a wound: "
+        f"the swarm loses nothing by it. The table has the health by day."
+        if k["break"] == 0.25 else
+        f"- **Breaking out:** take {k['break']:.0%} of its health off it and it falls back from "
+        f"round you for {k['rally']} hours, then closes in again. A break is a way out, not a "
+        f"wound: the swarm loses nothing by it. The table has the health by day.",
+        "- **Getting ahead of it:** it's slower than you are. Its front is somewhere ahead; walk "
+        "through to it, breaking out as you go, and past the front the glass is clear until it "
+        "catches up.",
+        "- **Safe rooms:** it can't come into a safe room, a club or a guild hall, and it doesn't "
+        "leave the door.",
+        f"- **It feeds:** it grows {k['per_day']} levels a day on what the race leaves behind. "
+        f"What your party leaves is on top of that, for good: {k['fed_boss']} levels for every "
+        f"boss left dead in its corridor, and {k['fed_crawler']} for every crawler it eats.",
         f"- **Shaking it:** {p.shake}",
         "- **The end of it:** it doesn't follow through the exit portals, and that's the only "
-        "end it has. Nothing a party can do in a tube kills it.", ""]
+        "end it has.", "",
+        "| Day | Level | Health to break out |",
+        "|---:|---:|---:|"]
+    o += [f"| {day} | {level} | {health:,} |" for day, level, health in pursuer_days(fl)]
+    return o + [""]
 
 
 def tube_closed(fl: Floor7, hub: Hub, t: Tube) -> bool:
@@ -7453,7 +7498,11 @@ def tube_lines(fl: Floor7, hub: Hub, t: Tube, indent: str = "  ") -> List[str]:
         head += " and then the puzzle"
     elif t.boss:
         head += " and then the fight"
-    head += f", {tube_uses(t)}; lead +{tube_lead(t)} h."
+    head += f", {tube_uses(t)}"
+    if fl.pursuer:
+        went_in, came_out = tube_swarm(fl, hub, t)
+        head += f"; janitors in at hour {went_in}, out at hour {came_out}"
+    head += "."
     wait = tube_shut(fl, hub, t)
     closed = (" **Closed when you arrive.**" if tube_closed(fl, hub, t) else
               f" **Shut when you arrive: a party went in ahead of you, and it opens in {wait} h.**"
@@ -7507,10 +7556,12 @@ def render7(fl: Floor7) -> str:
              f"{hours * pace:,} km of walking; every tube's hours are at that pace, with its "
              f"fight or puzzle on top.")
     o.append(f"- **Your start:** {position_text(fl)}")
+    clock = swarm_clock(fl) if fl.pursuer else {}
     if fl.pursuer:
-        o.append(f"- **Behind you:** {fl.pursuer.name} (Level {fl.pursuer.level}), "
-                 f"{fl.pursuer.head_start} hours back and following the tubes you take. See "
-                 f"[The Pursuer](#the-pursuer).")
+        o.append(f"- **Janitor mob:** {fl.pursuer.name} (Level {fl.pursuer.level}, and growing): "
+                 f"a swarm that comes down the chute at hour {fl.pursuer.head_start} and fills "
+                 f"every tube. Its front is at the exit portals by hour {clock['Exit']}. See "
+                 f"[The Janitors](#the-janitors).")
     if zeros:
         o.append(f"- **The zero tubes:** {min(t.km for t in zeros)}–{max(t.km for t in zeros)} km each "
                  f"({min(tube_hours(t) for t in zeros)}–{max(tube_hours(t) for t in zeros)} hours at "
@@ -7560,6 +7611,8 @@ def render7(fl: Floor7) -> str:
             o.append("")
             for note in POD_NOTES:
                 o.append(f"- {note}")
+            if fl.pursuer:
+                o.append(f"- **Janitors:** down the chute at hour {clock['Start']}.")
         else:
             o.append(f"### Row {leg}")
             o.append("")
@@ -7575,6 +7628,10 @@ def render7(fl: Floor7) -> str:
                 o.append(f"#### {h.label}. {h.name}")
                 o.append("")
                 o.append(f"- **Pitstop:** {pitstop_text(h)}.")
+                if fl.pursuer:
+                    late = ", after the floor has ended" if clock[h.label] >= hours else ""
+                    o.append(f"- **Janitors:** their front is here at hour {clock[h.label]} "
+                             f"({hour_day(clock[h.label])}{late}).")
             o.append("- **Tubes out:**")
             for t in h.tubes:
                 o += tube_lines(fl, h, t)
@@ -7630,6 +7687,7 @@ def render7_svg(fl: Floor7) -> str:
         for k, h in enumerate(row):
             at[h.label] = (x0 + k * PITCH, y)
     at["Exit"] = ((W - CW) / 2, HEADER + PAD + len(legs) * RP)
+    clock = swarm_clock(fl) if fl.pursuer else {}
     # The tubes, as lines under the cards: one to each hub a card's tubes reach.
     for h in fl.hubs:
         x, y = at[h.label]
@@ -7647,6 +7705,9 @@ def render7_svg(fl: Floor7) -> str:
         o.append(f'<rect x="{x:.1f}" y="{y}" width="{CW}" height="{CH}" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')
         _hit(("hubs", i), "rect", x, y, CW, CH)
         o.append(_text(x + 10, y + 22, h.label, size=16, weight="bold"))
+        if fl.pursuer:
+            o.append(_text(x + CW - 4, y + CH + 12, f"janitors: hour {clock[h.label]}", size=10,
+                           anchor="end", fill="#8a1a1a"))
         o.append(_text(x + 18 + 9 * len(h.label), y + 22, _fit(h.name, 24), size=12, weight="bold"))
         # What it has, on two lines at most.
         lines, line = [], ""
@@ -7674,6 +7735,9 @@ def render7_svg(fl: Floor7) -> str:
     o.append(f'<rect x="{ex:.1f}" y="{ey}" width="{CW}" height="54" fill="#222"/>')
     o.append(_text(ex + CW / 2, ey + 24, "EXIT PORTALS", size=14, weight="bold", anchor="middle", fill="#fff"))
     o.append(_text(ex + CW / 2, ey + 42, "no stairs, no doors; they pull", size=10, anchor="middle", fill="#ddd"))
+    if fl.pursuer:
+        o.append(_text(ex + CW - 4, ey + 54 + 12, f"janitors: hour {clock['Exit']}", size=10,
+                       anchor="end", fill="#8a1a1a"))
     ky = ey + 54 + 28
     o.append(_text(PAD, ky, "Green: slow tubes (Lv 0–2).  Amber: fights (Lv 3–4).  Red: boss corridors "
                    "(Lv 5–9).  Struck through: closed when you arrive.", size=11))
@@ -7683,8 +7747,8 @@ def render7_svg(fl: Floor7) -> str:
                    size=11, fill="#555"))
     if fl.pursuer:
         p = fl.pursuer
-        o.append(_text(PAD, ky + 54, f"Behind you: {p.name} (Level {p.level}), {p.head_start} h back, "
-                       "in the tubes you took. A tube's lead is its hours shut plus its hours at pace.",
+        o.append(_text(PAD, ky + 54, f"Janitors: {p.name} (Level {p.level}, and growing), a swarm in "
+                       f"every tube from hour {p.head_start}. Under a card: the hour its front gets there.",
                        size=11, fill="#8a1a1a"))
         _hit(("pursuer",), "rect", PAD, ky + 43, W - 2 * PAD, 15)
     o.append("</svg>")
