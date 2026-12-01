@@ -39,8 +39,15 @@ A procedural floor/map generator in the style of the *Dungeon Crawler Carl* book
   - **Uses:** the lower the threat, the fewer parties a tube takes before it closes: a zero tube once, a puzzle tube twice, up to five for Lv 4. Tubes are one way. The slow tubes are the trap: two zero tubes in a row and the countdown wins.
   - **Where you start:** the pods open in order, and the write-up says where the party is in the pack, front, middle or back (rolled per seed; editable). From the middle, the zero tubes of the first half of the course are closed by the time you reach them; from the back, every zero tube is, and the puzzle tubes of the first half too. The write-up marks each closed tube, and the map strikes it through.
   - **Hubs:** every one is a pitstop, and each rolls what it has: a safe room three times in four, a shop three in five, a guild hall one in five, and an entrance to the Desperado Club and to Club Vanquisher one in four each (the odds are `FLOOR7_CFG["pitstop"]`). The write-up and the map say what each has; now and then a hub is a bare junction. The map draws the course top to bottom, a card per hub listing its tubes in colour by band, and a line to each hub its tubes reach. Click a hub or a tube to edit it. The floor's two canon achievements are listed, and reach the box suggestions.
-- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder. The write-up gives all three phases: Phase 1's zones and their creatures, Phase 2's deckmasters, and Phase 3, the race home. The Summary gives the days each runs (1–14, 15–17 and 18–21 on the usual 21-day countdown).
-  - **Phase 3, the race home:** the countdown's last four days, from midnight on December 26th. Fewer than half the region's squads (a quarter to 45%) have their key; each is dropped at a random point in the region and races home to the stairwell by its own start, which the key opens for that squad alone. Every other squad is a **blocker**: at midnight it's placed at a key-holder's stairwell door, as many to a door as there are blockers to key-holders, with its six totems and the cards it has left, and it's there to keep that squad out until the floor collapses. The write-up says how many hold keys and how many block each door; where the party is dropped and how far it is in a straight line to their stairwell, in km, miles and hours on foot at 5 km/h, through which zones; which rival squads have keys and race home, which block the party's door and which block someone else's; and whose door the party blocks if it has no key. **At your door** lists the squads waiting there, each with its crawlers and their levels, six totems (Common to Mythic, rarest first; a rival keeps what it caught) and how it means to stop you. The map marks the drop, draws the dashed line home, and says under the map how far it is and how many wait; a click on either opens Phase 3 in the edit panel. Dealt on a stream of its own, so nothing else on a floor moved; a floor file from before Phase 3 gets what a fresh build of its seed would. The blocking squads' names, logos and tactics are `BLOCKER_SQUADS`, `BLOCKER_LOGOS` and `BLOCKER_TACTICS` in `data/floor8.json`.
+- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder. The write-up gives all three phases: Phase 1's zones and their creatures, Phase 2's region and deckmasters, and Phase 3, the race home or, without a key, another region. The Summary gives the days each runs (1–14, 15–17 and 18–21 on the usual 21-day countdown).
+  - **Where on Earth:** a squad is somewhere different in each phase, and the floor has three maps.
+    - **Phase 1** is in the region the squad picked for itself. In the books that's one of 293 regions all over the Earth; here it's any of the 60 places in `data/floor8.json`. `--place Havana` (or **Starting place** in the app and on the page) picks it, and the place says which folklore region it's in. `--list-places` names them all. Left alone, the seed picks.
+    - **Phase 2** is somewhere else. The squad is offered three other regions, each of a different folklore and none its own (the books' announcement says "at least two"), and goes to one. That region has a map of its own, **Phase 2 region**, with its own zones and creatures; the deckmasters, the vending machine and the key are on it, not on the squad's own map. Its two stairwells belong to the squads that started there.
+    - **Phase 3 with a key** is back on the first map: the race home, below.
+    - **Phase 3 without a key** is a third region. The squad is offered two or three, none of them its own or one Phase 2 offered, where key-holders are racing home. It's placed at a key-holder's stairwell door in the one it picks, with other squads after the same key; the stairwell opens to that squad's key only, so the way down is to take it. The write-up gives how many squads there have keys, two to four key-holders by the map's size (crawlers, levels, six totems, where each is dropped, the way to its stairwell, how many wait at its door and what it means to do), whose door the party is at, and the squads there with it. The map, **Phase 3 region, without a key**, numbers each key-holder's drop and draws its line home, the party's in red.
+    - **Picking:** the write-up takes the first region offered each time and lists the others. `--phase2` and `--phase3` take another, by its number as offered or by name (`--phase2 2`, `--phase3 Bergen`); the app and the page have a 1st/2nd/3rd pick for each, and **Choice** under Phase 2 or No key in the edit panel takes a number or a name. A place that wasn't offered works too, and the write-up says it was the DM's call. Another pick deals that region again and nothing else: a region is the same on a seed however the squad gets to it.
+    - Each is dealt on a stream of its own, so the squad's own region is what it was on any seed. A floor file from before this has its deckmasters lifted out of the squad's zones and gets the regions a fresh build would.
+  - **Phase 3, the race home:** the countdown's last four days, from midnight on December 26th. Fewer than half the region's squads (a quarter to 45%) have their key; each is dropped at a random point in the region and races home to the stairwell by its own start, which the key opens for that squad alone. Every other squad is a **blocker**: at midnight it's placed at a key-holder's stairwell door, as many to a door as there are blockers to key-holders, with its six totems and the cards it has left, and its only way down is to take that squad's key before the floor collapses. The write-up says how many hold keys and how many block each door; where the party is dropped and how far it is in a straight line to their stairwell, in km, miles and hours on foot at 5 km/h, through which zones; which rival squads have keys and race home, which block the party's door and which block someone else's; and, for a party with no key, points to the region it goes to instead. **At your door** lists the squads waiting there, each with its crawlers and their levels, six totems (Common to Mythic, rarest first; a rival keeps what it caught) and how it means to stop you. The map marks the drop, draws the dashed line home, and says under the map how far it is and how many wait; a click on either opens Phase 3 in the edit panel. Dealt on a stream of its own, so nothing else on a floor moved; a floor file from before Phase 3 gets what a fresh build of its seed would. The blocking squads' names, logos and tactics are `BLOCKER_SQUADS`, `BLOCKER_LOGOS` and `BLOCKER_TACTICS` in `data/floor8.json`.
   - **Card rarities:** T'Ghee cards come in seven rarities: Common, Uncommon, Rare, Very Rare, Mythic, Legendary and Unique. Each region's creatures are banked by rarity. Its Common and Uncommon creatures, three of each, and two of its Rares are local animals whose real name, taken literally, is what they do: Monk Seals (seals that know martial arts) in the Caribbean, Poison Dart Frogs (play darts, poisoned) in Latin America, Moon Bears (moon you, then maul you) in East Asia. Everything rarer is supernatural: the rest of the Rares, four Very Rare, four Mythic and five Legendary. Its one Unique is a local legend: the Kraken, Scylla, Baba Yaga, the Loch Ness Monster, Bulgasari, the Yeti, the Simurgh, Anansi, La Llorona, the Lusca, Bigfoot or Kurangaituku.
   - **Where they live:** rarer creatures live farther out. Every zone holds two, each written up with its totem card: Common and Uncommon in ring 1, Rare and Very Rare in ring 2, Very Rare and Mythic in ring 3. Legendaries keep their places in the outer rings, and the Unique keeps to one outer zone, away from them where it can be, at level 90 to 99. Rival squads carry what they've caught, Common to Very Rare. The map shows each zone's rarer creature, its commoner one after a "+", and marks the Unique. The banks are each region's `creatures` in `data/floor8.json`. A floor file from before rarities gets the creatures a fresh build of its seed would, and its rival squads keep their totems.
 - **Floor 9** (Faction Wars) — the nine-slice pie around Larracos, warlords, stance paths.
@@ -433,8 +440,9 @@ A panel opens to the right of the map:
     named train by its line in the key, and a hub by its line in the guild key.
   - **Floor 5:** a quadrant by its slice; its faction, mob, sites, castle and ruler by
     their lines; the castle by its marker; the factions by the line under the map.
-  - **Floor 8:** a zone by its slice of its ring, a deckmaster by its zone's DM line, and
-    Phase 3 by its drop marker or its line under the map.
+  - **Floor 8:** a zone by its slice of its ring and Phase 3 by its drop marker or its
+    line under the map; on Phase 2's map a deckmaster by its zone's DM line; on the
+    map for a squad without a key, a key-holder by its numbered drop.
   - **Floor 9:** a team by its slice, and a stairwell chamber by its icon.
   - **Floor 10:** on each heat's map, the heat, a segment (its number or its hazard),
     and the field of rivals.
@@ -565,7 +573,8 @@ shows a screen reader nothing but the window's title.
 - The first visit downloads Python, a few megabytes, and takes a few seconds to start
   on a phone. After that it is cached.
 - **Every option the desktop app has**, under **More options**, shown for the floors
-  that take it: the countdown, mob levels and folklore region; on Floors 1 and 2 the
+  that take it: the countdown, mob levels, and Floor 8's folklore region, starting place and
+  picks of region for Phases 2 and 3; on Floors 1 and 2 the
   boss-chamber stairwells and the neighborhood stairwell and borough boss sliders; Floor
   9's warlord names, wildcard faction and projected winner and runner-up (picked from the
   factions, the only names the generator takes); Floor 10's vehicle and party size.
@@ -1018,6 +1027,7 @@ python dcc_mapgen.py --floor 5  --size medium --seed 42                         
 python dcc_mapgen.py --floor 6  --size large  --seed 42                                    # The Hunting Grounds: jungle, hunter parties, bounty board
 python dcc_mapgen.py --floor 7  --size medium --seed 42                                    # The Great Race: one-way tubes, hubs, threat levels
 python dcc_mapgen.py --floor 8  --size medium --region "East Asia" --seed 42               # Ghosts of Earth: folklore polar map, totem cards
+python dcc_mapgen.py --floor 8  --place Havana --phase2 2 --phase3 Bergen --seed 42        # start in Havana; Phase 2 in the 2nd region offered; no key, so Bergen
 python dcc_mapgen.py --floor 9  --size large  --warlords generated --wildcard --seed 42    # Faction Wars: nine-slice pie around Larracos
 python dcc_mapgen.py --floor 10 --size medium --vehicle biological --party 3 --seed 42     # Don't Come In Last: seven-heat race season
 python dcc_mapgen.py --floor 11 --size large  --seed 42                                    # A Parade of Horribles: route, judges, arena boss
@@ -1395,9 +1405,33 @@ Floor 8's Phase 3 has its own group, with its rules written into the test. It ch
 - a rival with a key races home and never blocks; every squad at the door holds six
   different totems from the region, Common to Mythic, rarest first, a rival keeping
   what it caught; names, logos and tactics are from the banks, none twice at a door;
-  the party without a key blocks a rival key-holder's door when there is one;
+  a party without a key is pointed to the region it goes to;
 - nothing else on the floor moved, and a floor file from before Phase 3 gets the
   same one; no blocking squad's words read as a threat sign.
+
+Where a Floor 8 squad goes has its own group, with the books' counts written into
+the test. It checks:
+- a starting place is found by its name, its city or the start of either, says its
+  region, and gives the zones naming that region would; a place that isn't one, or
+  that's in another region than the one asked for, is refused;
+- Phase 2 offers three regions, each of another folklore and none the squad's own,
+  and takes the first; the deckmasters, the vending machine and the key are in that
+  region's zones, by ring, and none are left in the squad's own; its zones are
+  written up under its city's name with its own folklore's creatures;
+- another pick, by number, name or city, deals that region and nothing else; a
+  place that wasn't offered is taken and said to be the DM's call; a number past
+  the offers, the squad's own start or a name that's no place is refused;
+- a squad without a key is offered two or three regions, both counts turning up,
+  none its own or Phase 2's; fewer than half the squads there have a key; the
+  key-holders written up are two to four by size, each with six totems of that
+  region rarest first, a drop, a stairwell and the way to it, and a plan from the
+  bank, none twice; the party is at one of their doors with up to three squads;
+- the floor has three maps, titled and tied to their sections; the third draws one
+  line home for each key-holder; a deckmaster's map is Phase 2's;
+- a choice changed in the edit panel draws what a fresh build with that pick
+  would, and one that names no place is put back;
+- a floor file from before, deckmasters in the squad's own zones, draws as a fresh
+  build does.
 
 Floor files have their own group:
 - every pinned floor, saved and opened again, draws the same write-up and maps byte

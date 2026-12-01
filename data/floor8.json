@@ -854,5 +854,19 @@
   "Talk the whole way in, and lie about how many of them there are.",
   "Holding one Mythic totem back until you're at the door.",
   "Will let one of your crawlers through if the rest stay. Squads are unbreakable, and they know it."
+ ],
+ "HOLDER_PLANS": [
+  "Runs straight for the door and trusts its totems to clear it.",
+  "Circles wide and comes at the door from the far side, after dark.",
+  "Waits out of sight for another squad to thin the blockers first.",
+  "Sends one crawler ahead to draw the blockers off, and the rest come in behind.",
+  "Offers the blockers everything it has left to stand aside. It has a lot left.",
+  "Hunts the blockers one squad at a time on the way in, weakest first.",
+  "Goes to ground until the last day, then makes one run at it.",
+  "Has made a deal with one of the squads at its door already.",
+  "Split up at the drop, and comes in from three sides at once.",
+  "Is hurt from the keymaster fight, and slower than it should be.",
+  "Doesn't know yet that anyone is waiting at its door.",
+  "Leaves the key with its fastest crawler, who goes alone; the rest are the distraction."
  ]
 }

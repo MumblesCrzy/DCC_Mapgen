@@ -36,6 +36,8 @@ except ImportError:
 FLOOR_OPTIONS = mg.FLOOR_OPTIONS
 FLOOR_LABELS = mg.FLOOR_LABELS
 map_title = mg.map_title
+# Floor 8's picks among the regions a squad is offered, by position.
+PICKS8 = ["1st offered", "2nd offered", "3rd offered"]
 
 PAD = 8
 
@@ -1778,10 +1780,27 @@ class App(tk.Tk):
         self.borough_rate = tk.DoubleVar(value=100)
         self.borough_scale = self._slider(f, self.borough_rate)
 
-        f = self._opt_frame("region", "Folklore region")
+        # Floor 8: where the squad starts (a place says its region too), and
+        # which of the regions it is offered it takes for Phase 2 and, without
+        # a key, for Phase 3. The offers are the seed's, so they are picked by
+        # position here; the edit panel takes a name.
+        f = self._opt_frame("region", "Where on Earth")
+        ttk.Label(f, text="Folklore region").pack(anchor="w")
         self.region = tk.StringVar(value="(random)")
         ttk.Combobox(f, textvariable=self.region, state="readonly",
-                     values=["(random)"] + list(mg.FOLKLORE)).pack(fill="x")
+                     values=["(random)"] + list(mg.FOLKLORE)).pack(fill="x", pady=(2, 0))
+        ttk.Label(f, text="Starting place").pack(anchor="w", pady=(6, 0))
+        self.place = tk.StringVar(value="(random)")
+        ttk.Combobox(f, textvariable=self.place, state="readonly",
+                     values=["(random)"] + list(mg.f8_places())).pack(fill="x", pady=(2, 0))
+        ttk.Label(f, text="Phase 2 region").pack(anchor="w", pady=(6, 0))
+        self.phase2 = tk.StringVar(value=PICKS8[0])
+        ttk.Combobox(f, textvariable=self.phase2, state="readonly",
+                     values=PICKS8).pack(fill="x", pady=(2, 0))
+        ttk.Label(f, text="Phase 3 region, without a key").pack(anchor="w", pady=(6, 0))
+        self.phase3 = tk.StringVar(value=PICKS8[0])
+        ttk.Combobox(f, textvariable=self.phase3, state="readonly",
+                     values=PICKS8).pack(fill="x", pady=(2, 0))
 
         f = self._opt_frame("floor9", "Factions")
         ttk.Label(f, text="Warlord names").pack(anchor="w")
@@ -1893,8 +1912,13 @@ class App(tk.Tk):
             kw.update(boss_stairs=self.boss_stairs.get(),
                       stair_chance=round(self.stair_chance.get()) / 100,
                       borough_boss_rate=round(self.borough_rate.get()) / 100)
-        if "region" in opts and self.region.get() != "(random)":
-            kw["region"] = self.region.get()
+        if "region" in opts:
+            if self.place.get() != "(random)":
+                kw["place"] = self.place.get()          # a place says its region
+            elif self.region.get() != "(random)":
+                kw["region"] = self.region.get()
+            kw.update(phase2=str(PICKS8.index(self.phase2.get()) + 1),
+                      phase3=str(PICKS8.index(self.phase3.get()) + 1))
         if "floor9" in opts:
             kw.update(warlords=self.warlords.get(), wildcard=self.wildcard.get(),
                       winner=self.winner.get().strip() or None,

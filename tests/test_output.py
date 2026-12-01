@@ -449,6 +449,7 @@ class WebPageTest(unittest.TestCase):
             self.assertEqual(bool(big), n in (1, 2), f"floor {n}: {f['sizes']}")
             self.assertEqual(set(f["options"]), mg.FLOOR_OPTIONS[n], f"floor {n}: every option the app has")
         self.assertEqual(meta["regions"], list(mg.FOLKLORE))
+        self.assertEqual(meta["places"], {r: fk["places"] for r, fk in mg.FOLKLORE.items()})
         self.assertEqual(meta["tiers"], list(mg.LOOT_BOX_TIERS))
         self.assertEqual((meta["standings"], meta["outcomes"]), (mg.standing_labels(), mg.team_outcomes()))
         self.assertEqual((meta["races"], meta["classes"], meta["board_size"]),
@@ -464,6 +465,8 @@ class WebPageTest(unittest.TestCase):
         for case in ({"floor": 1, "size": "medium", "seed": 4242},
                      {"floor": 4, "size": "large", "seed": 31},
                      {"floor": 8, "size": "medium", "seed": 11, "region": "East Asia"},
+                     {"floor": 8, "size": "small", "seed": 3, "place": "Havana, Cuba",
+                      "phase2": "3", "phase3": "2"},
                      {"floor": 6, "size": "small", "seed": 7, "days": 12, "scaling": "random"}):
             page = self._call("generate", {k: str(v) for k, v in case.items()})
             want = mg.generate(**case)
@@ -1070,16 +1073,33 @@ class MapClickTest(unittest.TestCase):
                 a = math.radians(a0 + (a1 - a0) * 0.15)
                 spot = (cx + (r0 + 0.9 * (r1 - r0)) * math.cos(a), cy + (r0 + 0.9 * (r1 - r0)) * math.sin(a))
                 self.assertEqual(mg.hit_at(hits, *spot).path, ("zones", zi), f"{where}: zone {z.label}")
-                if z.deckmasters:
-                    dm = next(k for k, d in enumerate(fl.deckmasters) if d.number == z.deckmasters[0])
-                    wanted.append((lambda t, x, y, w=z.deckmasters, c=wedge: t == "DM " + ",".join(f"#{d}" for d in w)
-                                   and c.contains(x, y), ("deckmasters", dm)))
+                self.assertFalse(z.deckmasters, f"{where}: a deckmaster in the squad's own region")
             if fl.race_home:
                 wanted.append((lambda t, x, y: t == "DROP", ("race_home",)))
                 wanted.append((lambda t, x, y: t.startswith("Phase 3: DROP is where you land"),
                                ("race_home",)))
             self._picks(res, "", wanted, where)
             self.assertIsNone(mg.hit_at(hits, 500, 500), "the start in the middle is no zone")
+            # Phase 2's region: its zones, and the deckmasters in them.
+            base, wanted = ("phase2", "region", "zones"), []
+            hits = mg.map_hits(fl, "_phase2")
+            for zi, z in enumerate(fl.phase2.region.zones):
+                wanted.append((lambda t, x, y, n=z.label: t == n, base + (zi,)))
+                wedge = next(a for a in hits if a.path == base + (zi,))
+                if z.deckmasters:
+                    dm = next(k for k, d in enumerate(fl.deckmasters) if d.number == z.deckmasters[0])
+                    wanted.append((lambda t, x, y, w=z.deckmasters, c=wedge: t == "DM " + ",".join(f"#{d}" for d in w)
+                                   and c.contains(x, y), ("deckmasters", dm)))
+            self._picks(res, "_phase2", wanted, where)
+            # The region a squad without a key goes to: its key-holders, by name.
+            wanted = [(lambda t, x, y, n=mg._fit(h.name, 18): t == n, ("no_key", "holders", k))
+                      for k, h in enumerate(fl.no_key.holders)]
+            wanted.append((lambda t, x, y: t.startswith("A number is where a key-holder is dropped"),
+                           ("no_key",)))
+            self._picks(res, "_phase3", wanted, where)
+            for suffix in ("_phase2", "_phase3"):
+                for a in mg.map_hits(fl, suffix):
+                    mg.edit_get(fl, a.path)         # every part a map names is there
 
     def test_floor_9(self):
         for where, res in self._cases(9):
@@ -1606,6 +1626,8 @@ class ScreenReaderTest(unittest.TestCase):
                     self.assertTrue(section.startswith(suffix[len("_room_"):] + ". "), where)
                 elif suffix.startswith("_heat"):
                     self.assertTrue(section.startswith(f"Heat {suffix[len('_heat'):]} "), where)
+                elif suffix in mg.MAP_TITLES8:
+                    self.assertEqual(section, mg.MAP_TITLES8[suffix][1], where)
                 else:
                     self.assertEqual(section, mg.MAP_SECTIONS[res.number], where)
 
@@ -4546,12 +4568,10 @@ class RaceHomeTest(unittest.TestCase):
             n = len(at_door)
             self.assertIn(f"### At your door\n\n{n} squad{'s wait' if n != 1 else ' waits'} at your "
                           f"stairwell door in ", md)
-            if rh.rival_keys:
-                self.assertIn(rh.no_key_door, rh.rival_keys, where)
-                self.assertIn(f"you're placed at {mg.possessive(rh.no_key_door)} door.", md)
-            else:
-                self.assertEqual(rh.no_key_door, "", where)
-                self.assertIn("you're placed at another key-holder's door.", md)
+            self.assertIn("- **No key?** Then you're blockers yourselves, in another region: see "
+                          "Phase 3 — Without a Key.", md)
+            self.assertIn("so a blocker's only way down is to take the key off it before the floor "
+                          "collapses.", md)
         self.assertTrue(rivals_at_doors and rivals_with_keys)
 
     def test_dealt_on_its_own(self):
@@ -4560,7 +4580,8 @@ class RaceHomeTest(unittest.TestCase):
         res = mg.generate(8, "medium", 4242, images=False)
         base = mg.Generator8("medium", 4242, None).build()
         mg.add_creatures(base)
-        bare = dataclasses.replace(res.floor, race_home=None, other_crawlers=[])
+        mg.add_phase2(base)
+        bare = dataclasses.replace(res.floor, race_home=None, no_key=None, other_crawlers=[])
         self.assertEqual(mg._to_data(bare), mg._to_data(base))
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "f8" + mg.FLOOR_FILE_SUFFIX)
@@ -4578,6 +4599,256 @@ class RaceHomeTest(unittest.TestCase):
         the floor holds."""
         owners, _ = mg._sign_index()
         for text in mg.BLOCKER_SQUADS + mg.BLOCKER_LOGOS + mg.BLOCKER_TACTICS:
+            self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
+
+
+class Floor8RegionsTest(unittest.TestCase):
+    """Where a Floor 8 squad goes, with the books' counts written out here. It
+    picks its own region, from all over the Earth. Phase 2 offers it three other
+    regions ("at least two", the announcement says) and is fought in the one it
+    picks, on a map of its own, where the deckmasters, the vending machine and
+    the key are. A squad with its key goes back to its own region for Phase 3;
+    one without is offered two or three regions where key-holders are racing
+    home, and is placed at a key-holder's door in the one it picks, on a third
+    map. A pick is the first offered unless told, and another pick deals that
+    region again and nothing else."""
+
+    RARITIES = ["Common", "Uncommon", "Rare", "Very Rare", "Mythic", "Legendary", "Unique"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.places = mg.f8_places()
+        cls.floors = {(size, seed): mg.generate(8, size, seed)
+                      for size in ("small", "medium", "large") for seed in range(1, 7)}
+
+    def test_the_squad_picks_where_it_starts(self):
+        self.assertEqual(len(self.places), sum(len(fk["places"]) for fk in mg.FOLKLORE.values()))
+        for text, place in (("Havana, Cuba", "Havana, Cuba"), ("havana", "Havana, Cuba"),
+                            ("  KYOTO ", "Kyoto, Japan"), ("Port-au", "Port-au-Prince, Haiti")):
+            fl = mg.generate(8, "small", 3, place=text, images=False).floor
+            self.assertEqual((fl.place, fl.archetype), (place, self.places[place]), text)
+        # A place says its region: the same zones as naming the region.
+        here = mg.generate(8, "small", 3, place="Havana", images=False).floor
+        there = mg.generate(8, "small", 3, region="Caribbean", images=False).floor
+        self.assertEqual(mg._to_data(here.zones), mg._to_data(there.zones))
+        for kw, said in (({"place": "Atlantis"}, "no Floor 8 place is called 'Atlantis'"),
+                         ({"place": "Sa"}, "no Floor 8 place is called 'Sa'"),
+                         ({"place": "Havana", "region": "East Asia"}, "Havana, Cuba is in Caribbean, not East Asia")):
+            with self.assertRaises(mg.MapgenError) as cm:
+                mg.generate(8, "small", 3, images=False, **kw)
+            self.assertIn(said, str(cm.exception))
+
+    def test_phase_2_offers_three_other_regions(self):
+        for (size, seed), res in self.floors.items():
+            fl, ph, md, where = res.floor, res.floor.phase2, res.markdown, f"{size} seed {seed}"
+            self.assertEqual(len(ph.options), 3, where)
+            regions = [self.places[p] for p in ph.options]
+            self.assertEqual(len(set(regions)), 3, f"{where}: two offers of one folklore")
+            self.assertNotIn(fl.archetype, regions, where)
+            self.assertEqual((ph.choice, ph.region.place), (ph.options[0], ph.options[0]), where)
+            self.assertEqual(ph.region.archetype, self.places[ph.choice], where)
+            self.assertEqual((ph.region.wedges, len(ph.region.zones)), (fl.wedges, 3 * fl.wedges), where)
+            self.assertIn(f"## Phase 2 — The Assault\n\nDays 15–17. Your squad leaves {fl.place} "
+                          f"for another region,", md)
+            self.assertIn(f"- **Offered:** {ph.options[0]}; {ph.options[1]}; or {ph.options[2]}. "
+                          f"This write-up takes **{ph.choice}**.", md)
+            self.assertIn(f"- **Phase 2 region:** {ph.choice} ({ph.region.archetype} folklore)", md)
+            self.assertIn("is offered 3 other regions and is sent to the one it picks.", md)
+
+    def test_the_deckmasters_are_in_phase_2s_region(self):
+        for (size, seed), res in self.floors.items():
+            fl, reg, md, where = res.floor, res.floor.phase2.region, res.markdown, f"{size} seed {seed}"
+            self.assertFalse(any(z.deckmasters or z.vending or z.key for z in fl.zones), where)
+            self.assertEqual(sorted(d for z in reg.zones for d in z.deckmasters), list(range(1, 10)), where)
+            for d in fl.deckmasters:
+                z = next(z for z in reg.zones if z.label == d.zone)
+                self.assertIn(d.number, z.deckmasters, where)
+                self.assertEqual(z.ring, 1 if d.number <= 3 else 2 if d.number <= 6 else 3, where)
+                self.assertIn(f"| {d.number} | {d.level} | {d.zone} |", md)
+            vend, key = [z for z in reg.zones if z.vending], [z for z in reg.zones if z.key]
+            self.assertEqual((len(vend), len(key)), (1, 1), where)
+            self.assertEqual((vend[0].ring, key[0].ring), (2, 2), where)
+            self.assertIsNot(vend[0], key[0], where)
+            self.assertTrue(10 <= key[0].key_km <= 15, where)
+            self.assertEqual(sorted(z.stairwell for z in reg.zones if z.stairwell), ["far", "near"], where)
+            # Its zones are written up under its city's name, with its own folklore.
+            tiers = mg.FOLKLORE[reg.archetype]["creatures"]
+            city = reg.place.split(",")[0]
+            for z in reg.zones:
+                head = md.index(f"#### {city} {z.label} (")
+                self.assertGreater(head, md.index("## Phase 2 — The Assault"), where)
+                for card in z.creatures:
+                    self.assertIn(card.name, tiers[card.rarity], where)
+                    self.assertIn(f"  - **{card.rarity}:** {card.name}. Totem: summon {card.duration}. "
+                                  f"{card.ability}", md[head:])
+                if z.deckmasters:
+                    self.assertIn("deckmaster " + ", ".join(f"#{d}" for d in z.deckmasters),
+                                  md[head:md.index("\n", head)], where)
+            maps = dict(res.svgs)
+            self.assertNotIn(">DM #", maps[""], where)
+            self.assertNotIn(">VENDING<", maps[""], where)
+            self.assertEqual(maps["_phase2"].count(">VENDING<"), 1, where)
+            self.assertIn(f"These stairwells aren't yours: your key opens the one in {fl.place}.",
+                          html.unescape(maps["_phase2"]))
+
+    def test_another_pick_deals_only_that_region(self):
+        base = self.floors[("medium", 2)]
+        opts, strip = base.floor.phase2.options, lambda fl, **kw: mg._to_data(dataclasses.replace(fl, **kw))
+        ladder = lambda fl: [(d.number, d.level, d.bodyguards, d.quirk) for d in fl.deckmasters]
+        for pick in ("2", opts[1], opts[1].split(",")[0].lower()):
+            other = mg.generate(8, "medium", 2, phase2=pick, images=False).floor
+            self.assertEqual((other.phase2.choice, other.phase2.region.place), (opts[1], opts[1]), pick)
+            self.assertEqual(other.phase2.options, opts)
+            self.assertEqual(strip(other, phase2=None, deckmasters=[]),
+                             strip(base.floor, phase2=None, deckmasters=[]), "something else moved")
+            self.assertEqual(ladder(other), ladder(base.floor))
+        nk = base.floor.no_key
+        other = mg.generate(8, "medium", 2, phase3="2", images=False).floor
+        self.assertEqual((other.no_key.choice, other.no_key.region.place), (nk.options[1], nk.options[1]))
+        self.assertEqual(strip(other, no_key=None), strip(base.floor, no_key=None))
+        # A place that wasn't offered will do, and the write-up says whose call it was.
+        free = next(p for p in self.places if p != base.floor.place and p not in opts)
+        res = mg.generate(8, "medium", 2, phase2=free, images=False)
+        self.assertEqual(res.floor.phase2.region.place, free)
+        self.assertIn(f"This write-up takes **{free}**, which wasn't offered: the DM's call.", res.markdown)
+        for kw, said in (({"phase2": "4"}, "Phase 2 offers 3 regions on this seed"),
+                         ({"phase3": "9"}, f"Phase 3 offers {len(nk.options)} regions on this seed"),
+                         ({"phase2": base.floor.place}, "somewhere other than where the squad started"),
+                         ({"phase3": "Atlantis"}, "Phase 3: no Floor 8 place is called 'Atlantis'")):
+            with self.assertRaises(mg.MapgenError) as cm:
+                mg.generate(8, "medium", 2, images=False, **kw)
+            self.assertIn(said, str(cm.exception))
+
+    def test_without_a_key(self):
+        counts = set()
+        for (size, seed), res in self.floors.items():
+            fl, nk, md, where = res.floor, res.floor.no_key, res.markdown, f"{size} seed {seed}"
+            reg = nk.region
+            counts.add(len(nk.options))
+            self.assertEqual(len(set(nk.options)), len(nk.options), where)
+            self.assertFalse({fl.place, *fl.phase2.options} & set(nk.options), where)
+            self.assertEqual((nk.choice, reg.place), (nk.options[0], nk.options[0]), where)
+            self.assertTrue(1 <= nk.key_holders < nk.squads / 2, where)
+            self.assertEqual(len(nk.holders), {"small": 2, "medium": 3, "large": 4}[size], where)
+            names = [h.name for h in nk.holders] + [b.name for b in nk.with_you]
+            self.assertEqual(len(set(names)), len(names), where)
+            self.assertFalse(set(names) & ({r.name for r in fl.rivals}
+                                           | {b.name for b in fl.race_home.at_your_door}), where)
+            tiers = mg.FOLKLORE[reg.archetype]["creatures"]
+            for squad in nk.holders + nk.with_you:
+                self.assertEqual(len(set(squad.totems)), 6, f"{where} {squad.name}")
+                ranks = []
+                for totem in squad.totems:
+                    name, rarity = totem.rsplit(" [", 1)
+                    self.assertIn(name, [mg.creature_name(c) for c in tiers[rarity.rstrip("]")]], where)
+                    ranks.append(self.RARITIES.index(rarity.rstrip("]")))
+                self.assertEqual(ranks, sorted(ranks, reverse=True), f"{where} {squad.name}: rarest first")
+                self.assertTrue(2 <= squad.crawlers <= 5, where)
+            for k, h in enumerate(nk.holders, start=1):
+                lo, hi = h.levels
+                self.assertTrue(70 <= lo <= hi <= 90, where)
+                self.assertIn(h.stairwell, ("near", "far"), where)
+                self.assertTrue(0 <= h.drop_bearing < 360 and 0 <= h.drop_km <= 99 and h.blockers >= 1, where)
+                self.assertIn(h.plan, mg.HOLDER_PLANS, where)
+                drop, home, route = mg.way_home8(reg, h.drop_bearing, h.drop_km, h.stairwell)
+                door = next(z for z in reg.zones if z.stairwell == h.stairwell)
+                self.assertEqual((route[0], route[-1]), (drop.label, door.label), where)
+                line = next(x for x in md.splitlines() if x.startswith(f"- **{k}. {h.name}** (logo: {h.logo}; "))
+                self.assertIn(f"Level {lo}–{hi}). Totems: {', '.join(h.totems)}. Dropped in {drop.label} (", line)
+                self.assertIn(f"{home} km ({max(1, round(home / 1.609))} mi) away in a straight line", line)
+                self.assertIn(f"{h.blockers} squad{'s' if h.blockers != 1 else ''} at its door"
+                              + (", yours among them. " if h.name == nk.door else ". ") + h.plan, line)
+            self.assertEqual(len({h.plan for h in nk.holders}), len(nk.holders), where)
+            mine = next(h for h in nk.holders if h.name == nk.door)
+            self.assertEqual(len(nk.with_you), min(3, mine.blockers - 1), where)
+            for b in nk.with_you:
+                self.assertTrue(64 <= b.levels[0] <= b.levels[1] <= 84, where)
+            door = next(z for z in reg.zones if z.stairwell == mine.stairwell)
+            self.assertIn(f"- **Your door:** {mg.possessive(nk.door)}, the {mine.stairwell} stairwell in "
+                          f"{door.label} (", md)
+            self.assertIn(f"## Phase 3 — Without a Key\n\nNo key by midnight on December 26th, and your "
+                          f"squad is offered {len(nk.options)} regions where key-holders are racing home.", md)
+            self.assertIn("One key takes one squad down", md)
+            self.assertLess(md.index("## Phase 3 — The Race Home"), md.index("## Phase 3 — Without a Key"))
+            self.assertLess(md.index("## Phase 3 — Without a Key"), md.index("## Rival Squads"))
+            city = reg.place.split(",")[0]
+            for z in reg.zones:
+                self.assertIn(f"#### {city} {z.label} (", md, where)
+        self.assertEqual(counts, {2, 3}, "a squad without a key is offered two or three regions")
+
+    def test_three_maps(self):
+        for (size, seed), res in self.floors.items():
+            fl, where = res.floor, f"{size} seed {seed}"
+            self.assertEqual([s for s, _ in res.svgs], ["", "_phase2", "_phase3"], where)
+            self.assertEqual([mg.map_title(s) for s, _ in res.svgs],
+                             ["Main map", "Phase 2 region", "Phase 3 region, without a key"])
+            self.assertEqual([mg.map_section(res.markdown, 8, s) for s, _ in res.svgs],
+                             ["Phase 1 — Zones", "Phase 2 — The Assault", "Phase 3 — Without a Key"])
+            maps = {s: html.unescape(svg) for s, svg in res.svgs}
+            self.assertIn(f">Floor 8 — {fl.place}<", maps[""])
+            self.assertIn(f">Floor 8, Phase 2 — {fl.phase2.choice}<", maps["_phase2"])
+            self.assertIn(f">Floor 8, Phase 3 without a key — {fl.no_key.choice}<", maps["_phase3"])
+            # The key-holders' drops, each with its line home; none on Phase 2's map.
+            self.assertEqual(maps["_phase3"].count('stroke-dasharray="6 4"'), len(fl.no_key.holders), where)
+            self.assertNotIn("stroke-dasharray", maps["_phase2"], where)
+            for h in fl.no_key.holders:
+                self.assertIn(f">{mg._fit(h.name, 18)}<", maps["_phase3"], where)
+            self.assertIn(f"You're placed at {mg.possessive(fl.no_key.door)} door (", maps["_phase3"])
+            self.assertEqual([mg.part_map(fl, p) for p in (("zones", 0), ("deckmasters", 0),
+                                                           ("phase2", "region", "zones", 0),
+                                                           ("no_key", "holders", 0), ("race_home",))],
+                             [None, "_phase2", "_phase2", "_phase3", None])
+            # Every region's creatures are statted, each under its own city.
+            for reg in (fl.phase2.region, fl.no_key.region):
+                self.assertIn(f"{reg.place.split(',')[0]}, zone R1W1", res.markdown, where)
+
+    def test_changing_a_choice_in_the_panel(self):
+        res = mg.generate(8, "small", 5)
+        fl, opts = res.floor, res.floor.phase2.options
+        fields = {f.key: f for f in mg.edit_fields(fl.phase2)}
+        self.assertTrue(fields["options"].locked and not fields["choice"].locked)
+        mg.edit_set(fl, ["phase2", "choice"], "3")
+        back = mg.redraw_floor(res)
+        self.assertEqual((fl.phase2.choice, fl.phase2.region.place), (opts[2], opts[2]))
+        fresh = mg.generate(8, "small", 5, phase2="3")
+        self.assertEqual((back.markdown, back.svgs), (fresh.markdown, fresh.svgs))
+        # A pick that names no place is put back as it was.
+        mg.edit_set(fl, ["phase2", "choice"], "Rewritten at the table")
+        again = mg.redraw_floor(back)
+        self.assertEqual(fl.phase2.choice, opts[2])
+        self.assertEqual(again.markdown, back.markdown)
+        # The same for a squad without a key, by name.
+        last = fl.no_key.options[-1]
+        mg.edit_set(fl, ["no_key", "choice"], last.split(",")[0])
+        third = mg.redraw_floor(again)
+        self.assertEqual((fl.no_key.choice, fl.no_key.region.place), (last, last))
+        self.assertIn(f"Floor 8, Phase 3 without a key — {last}", html.unescape(dict(third.svgs)["_phase3"]))
+
+    def test_an_older_floor_file_gets_them(self):
+        """A floor file from before Phase 2 had a region of its own has the
+        deckmasters in the squad's own zones: they are lifted out, and the file
+        draws as a fresh build of its seed does."""
+        res = mg.generate(8, "medium", 4242)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f8" + mg.FLOOR_FILE_SUFFIX)
+            mg.save_floor_file(res, path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            del data["data"]["phase2"], data["data"]["no_key"]
+            zones = data["data"]["zones"]
+            zones[0]["deckmasters"] = [1, 2]
+            middle = [z for z in zones if z["ring"] == 2]
+            middle[0]["vending"], middle[1]["key"], middle[1]["key_km"] = True, True, 12
+            for d in data["data"]["deckmasters"]:
+                d["zone"] = "R1W1"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            back = mg.open_floor_file(path)
+        self.assertEqual((back.markdown, back.svgs), (res.markdown, res.svgs))
+
+    def test_their_words_are_no_threat_sign(self):
+        owners, _ = mg._sign_index()
+        for text in mg.HOLDER_PLANS:
             self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
 
 

@@ -33,6 +33,8 @@ def meta() -> str:
                        "options": sorted(set(WEB_OPTIONS) & mg.FLOOR_OPTIONS[f])})
     types = [t["name"] for t in mg.LOOT_BOXES["types"] + mg.LOOT_BOXES["themed_types"]]
     return json.dumps({"floors": floors, "regions": list(mg.FOLKLORE),
+                       # Floor 8's starting places, by folklore region.
+                       "places": {r: list(fk["places"]) for r, fk in mg.FOLKLORE.items()},
                        "tiers": list(mg.LOOT_BOX_TIERS), "types": types,
                        "threats": mg.benefactor_threats(), "roller_seed": _roller.seed,
                        # Floor 9's factions besides the crawler team: a projected
@@ -73,8 +75,14 @@ def _kwargs(o: dict) -> dict:
             kw["days"] = days
     if "scaling" in allowed and o.get("scaling"):
         kw["scaling"] = o["scaling"]
-    if "region" in allowed and o.get("region"):
-        kw["region"] = o["region"]
+    if "region" in allowed:
+        if o.get("place"):
+            kw["place"] = o["place"]            # a place says its region
+        elif o.get("region"):
+            kw["region"] = o["region"]
+        for key in ("phase2", "phase3"):        # Floor 8's picks of region
+            if o.get(key):
+                kw[key] = str(o[key])
     if "stairs" in allowed:
         # Held as whole percents, as the desktop app's sliders are; generate()
         # takes the fraction.
