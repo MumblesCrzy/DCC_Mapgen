@@ -162,19 +162,24 @@ try {
   };
   const optionsShown = {};
   for (const f of ["1", "9", "10", "11"]) optionsShown[f] = await optionsFor(f);
-  check(optionsShown[1] === "days,scaling,stairs" && optionsShown[9] === "days,floor9"
-        && optionsShown[10] === "floor10" && optionsShown[11] === ""
-        && await page.$eval("#no-options", (p) => !p.hidden),
+  check(optionsShown[1] === "days,crew,scaling,stairs" && optionsShown[9] === "days,crew,floor9"
+        && optionsShown[10] === "floor10" && optionsShown[11] === "crew"
+        && await page.$eval("#no-options", (p) => p.hidden)
+        && await page.$eval("#crew", (c) => c.placeholder) === "as written, for Level 100",
         `each floor shows its own options (${JSON.stringify(optionsShown)})`);
   await page.selectOption("#floor", "1");
   await axeCheck("More options open, Floor 1's stairwell and boss controls on show");
   await page.selectOption("#floor", "9");
   await page.selectOption("#winner", "Bone Clan");
+  await page.fill("#crew", "95");
   await page.click("#generate");
   await generated("Floor 9, medium, seed 4242:");
   check((await page.$eval("#writeup", (w) => w.textContent)).includes("Projected winner: Bone Clan."),
         "Floor 9's projected winner reaches the write-up");
+  check((await page.$eval("#writeup", (w) => w.textContent)).includes("every level on it is 14 higher."),
+        "the crew's level reaches the write-up");
   await page.selectOption("#winner", "");
+  await page.fill("#crew", "");
   await page.selectOption("#floor", "10");
   await page.selectOption("#vehicle", "biological");
   await page.click("#generate");

@@ -1763,6 +1763,13 @@ class App(tk.Tk):
         ttk.Combobox(f, textvariable=self.scaling, state="readonly",
                      values=["distance", "random"]).pack(fill="x")
 
+        f = self._opt_frame("crew", "Crew level")
+        ttk.Label(f, text="Your highest crawler's level, arriving (blank = as written)").pack(anchor="w")
+        self.crew = tk.StringVar()
+        ttk.Entry(f, textvariable=self.crew).pack(fill="x", pady=(2, 0))
+        self.crew_hint = tk.StringVar()
+        ttk.Label(f, textvariable=self.crew_hint, foreground="#555").pack(anchor="w")
+
         f = self._opt_frame("days", "Countdown")
         ttk.Label(f, text="Days before the floor closes (blank = random)").pack(anchor="w")
         self.days = tk.StringVar()
@@ -1879,6 +1886,10 @@ class App(tk.Tk):
         if self.size.get() not in sizes:
             self.size.set("medium")
 
+        base = mg.crew_base(floor)
+        self.crew_hint.set("" if base is None else
+                           f"Written for Level {base}. Every level moves by the difference.")
+
         wanted = FLOOR_OPTIONS[floor]
         row = self.opt_row0
         for key, frame in self.opt_frames.items():
@@ -1908,6 +1919,8 @@ class App(tk.Tk):
             kw["scaling"] = self.scaling.get()
         if "days" in opts:
             kw["days"] = as_int(self.days, "Countdown days")
+        if "crew" in opts:
+            kw["crew"] = as_int(self.crew, "Crew level")
         if "stairs" in opts:
             kw.update(boss_stairs=self.boss_stairs.get(),
                       stair_chance=round(self.stair_chance.get()) / 100,

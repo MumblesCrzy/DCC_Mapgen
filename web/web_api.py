@@ -20,7 +20,7 @@ _roller = mg.LootRoller()
 
 # The options the page offers, by the names FLOOR_OPTIONS groups them under:
 # all of the desktop app's.
-WEB_OPTIONS = ("days", "scaling", "region", "stairs", "floor9", "floor10")
+WEB_OPTIONS = ("days", "scaling", "crew", "region", "stairs", "floor9", "floor10")
 
 
 def meta() -> str:
@@ -30,6 +30,9 @@ def meta() -> str:
         sizes = (list(mg.SIZE_CFG) if f in (1, 2)
                  else [s for s in mg.SIZE_CFG if s not in mg.BIG_SIZES])
         floors.append({"number": f, "label": mg.FLOOR_LABELS[f], "sizes": sizes,
+                       # The level the floor is written for; none on a floor
+                       # with no mob levels.
+                       "crew_base": mg.crew_base(f),
                        "options": sorted(set(WEB_OPTIONS) & mg.FLOOR_OPTIONS[f])})
     types = [t["name"] for t in mg.LOOT_BOXES["types"] + mg.LOOT_BOXES["themed_types"]]
     return json.dumps({"floors": floors, "regions": list(mg.FOLKLORE),
@@ -73,6 +76,10 @@ def _kwargs(o: dict) -> dict:
         days = _whole(o.get("days"), "Days")
         if days is not None:
             kw["days"] = days
+    if "crew" in allowed:
+        crew = _whole(o.get("crew"), "Crew level", 1, 999)
+        if crew is not None:
+            kw["crew"] = crew
     if "scaling" in allowed and o.get("scaling"):
         kw["scaling"] = o["scaling"]
     if "region" in allowed:

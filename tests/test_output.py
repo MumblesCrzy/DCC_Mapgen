@@ -448,6 +448,7 @@ class WebPageTest(unittest.TestCase):
             big = [s for s in f["sizes"] if s in mg.BIG_SIZES]
             self.assertEqual(bool(big), n in (1, 2), f"floor {n}: {f['sizes']}")
             self.assertEqual(set(f["options"]), mg.FLOOR_OPTIONS[n], f"floor {n}: every option the app has")
+            self.assertEqual(f["crew_base"], mg.crew_base(n), f"floor {n}: the level it is written for")
         self.assertEqual(meta["regions"], list(mg.FOLKLORE))
         self.assertEqual(meta["places"], {r: fk["places"] for r, fk in mg.FOLKLORE.items()})
         self.assertEqual(meta["tiers"], list(mg.LOOT_BOX_TIERS))
@@ -467,7 +468,8 @@ class WebPageTest(unittest.TestCase):
                      {"floor": 8, "size": "medium", "seed": 11, "region": "East Asia"},
                      {"floor": 8, "size": "small", "seed": 3, "place": "Havana, Cuba",
                       "phase2": "3", "phase3": "2"},
-                     {"floor": 6, "size": "small", "seed": 7, "days": 12, "scaling": "random"}):
+                     {"floor": 6, "size": "small", "seed": 7, "days": 12, "scaling": "random"},
+                     {"floor": 7, "size": "small", "seed": 7, "crew": 80}):
             page = self._call("generate", {k: str(v) for k, v in case.items()})
             want = mg.generate(**case)
             self.assertEqual(page["markdown"], want.markdown, case)
@@ -4850,6 +4852,155 @@ class Floor8RegionsTest(unittest.TestCase):
         owners, _ = mg._sign_index()
         for text in mg.HOLDER_PLANS:
             self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
+
+
+class CrewLevelTest(unittest.TestCase):
+    """A floor is written for the books' crawlers, and a DM's crew may be ahead
+    of them or behind. Given the crew's highest level as it arrives, every
+    level on the floor moves by its difference from the level the floor is
+    written for, written out here; nothing else about the floor changes. Carl
+    and Donut reach Floor 8 at about Level 70. Floor 10 is a race, with no mob
+    levels to move."""
+
+    BASE = {1: 1, 2: 10, 3: 13, 4: 27, 5: 41, 6: 47, 7: 63, 8: 70, 9: 81, 11: 100}
+
+    @staticmethod
+    def _beasts(res):
+        with mg.crew_levels(res.number, res.floor.crew_level):
+            return mg.floor_bestiary(res.floor)
+
+    @staticmethod
+    def _line(res):
+        return [ln for ln in res.markdown.split("\n") if ln.startswith("- **Crew level:**")]
+
+    @staticmethod
+    def _shape(res):
+        """The write-up down to its Bestiary, every number struck out."""
+        text = "\n".join(ln for ln in res.markdown.split("\n")
+                         if not ln.startswith("- **Crew level:**"))
+        return re.sub(r"[\d,.]+", "#", text.split("## Bestiary")[0])
+
+    def test_every_floor_says_what_it_is_written_for(self):
+        for n in mg.FLOORS:
+            self.assertEqual(mg.crew_base(n), self.BASE.get(n), f"floor {n}")
+            self.assertEqual("crew" in mg.FLOOR_OPTIONS[n], n in self.BASE, f"floor {n}")
+
+    def test_every_level_moves_by_the_difference(self):
+        for n, base in self.BASE.items():
+            for by in (12, -5):
+                if base + by < 1:
+                    continue
+                where = f"floor {n}, {by:+d}"
+                plain = mg.generate(n, "small", 7)
+                moved = mg.generate(n, "small", 7, crew=base + by)
+                self.assertEqual(plain.floor.crew_level, None, where)
+                self.assertEqual(moved.floor.crew_level, base + by, where)
+                self.assertEqual(self._line(plain), [], where)
+                line, = self._line(moved)
+                self.assertIn(f"arrives at Level {base + by}. The floor is written for Level "
+                              f"{base}", line, where)
+                was, now = self._beasts(plain), self._beasts(moved)
+                self.assertTrue(was, where)
+                self.assertEqual([(b.name, b.where, b.tier, b.kind) for b in was],
+                                 [(b.name, b.where, b.tier, b.kind) for b in now], where)
+                # Floor 2's lowest mobs are Level 2: one level down is all it has.
+                shift = -1 if (n, by) == (2, -5) else by
+                if shift == by:
+                    self.assertIn(f"every level on it is {abs(by)} {'higher' if by > 0 else 'lower'}.",
+                                  line, where)
+                for a, b in zip(was, now):
+                    # What a dead mob leaves behind on Floor 4 is newly hatched,
+                    # whoever is on the train.
+                    want = 0 if n == 4 and a.band[0] <= 2 else shift
+                    self.assertEqual((b.level - a.level, b.band[0] - a.band[0], b.band[1] - a.band[1]),
+                                     (want, want, want), f"{where}: {a.name}")
+                # The same floor: its text but for the numbers, and its maps.
+                self.assertEqual(self._shape(plain), self._shape(moved), where)
+                self.assertEqual([s for s, _ in plain.svgs], [s for s, _ in moved.svgs], where)
+
+    def test_a_crew_at_the_floors_own_level_changes_nothing(self):
+        for n, base in self.BASE.items():
+            plain, same = mg.generate(n, "small", 5), mg.generate(n, "small", 5, crew=base)
+            line, = self._line(same)
+            self.assertIn("its levels are as written", line, f"floor {n}")
+            self.assertEqual(same.markdown.replace(line + "\n", ""), plain.markdown, f"floor {n}")
+            self.assertEqual(same.svgs, plain.svgs, f"floor {n}")
+
+    def test_floor_8_for_a_crew_at_100(self):
+        plain = mg.generate(8, "medium", 42, images=False).floor
+        res = mg.generate(8, "medium", 42, crew=100, images=False)
+        fl, md = res.floor, res.markdown
+
+        def levels(f):
+            regions = [f.zones, f.phase2.region.zones, f.no_key.region.zones]
+            return ([z.level_range for zs in regions for z in zs],
+                    [x for zs in regions for z in zs for x in (z.legendary_level, z.unique_level) if x],
+                    [d.level for d in f.deckmasters], f.keymaster_level,
+                    [b.levels for b in f.race_home.at_your_door],
+                    [h.levels for h in f.no_key.holders], [b.levels for b in f.no_key.with_you])
+        was, now = levels(plain), levels(fl)
+        self.assertEqual(now, mg._moved(was, 30))
+        self.assertEqual((was[2], was[3]), ([40, 45, 50, 55, 60, 65, 70, 75, 80][:len(was[2])], 85))
+        self.assertTrue(all(was[i] for i in (0, 1, 2, 4, 5)))
+        for said in ("every level on it is 30 higher.", "Ring 1 mobs L70–80, ring 2 L80–92, ring 3 L92–105.",
+                     "Ten numbered deckmasters seed it, Level 70 to 110.", "| KM | 115 |",
+                     "one on the leaderboard (level 111, "):
+            self.assertIn(said, md)
+        lo, hi = mg.shopkeeper_levels(8)
+        self.assertIn(f"**Shopkeepers** here are level {lo + 30}–{hi + 30}.", md)
+
+    def test_levels_stop_at_1(self):
+        # Floor 3 is written for Level 13 and its lowest mobs are Level 8.
+        res = mg.generate(3, "small", 7, crew=2)
+        line, = self._line(res)
+        self.assertIn("every level on it is 7 lower. That's as far down as it goes: its lowest "
+                      "mobs are Level 1.", line)
+        self.assertEqual(min(b.band[0] for b in self._beasts(res)), 1)
+        self.assertIn("- **Wilderness mob levels:** 1–13 ", res.markdown)
+        # Floor 1's are Level 1 as written.
+        res = mg.generate(1, "small", 7, crew=1)
+        self.assertEqual(res.markdown.replace(self._line(res)[0] + "\n", ""),
+                         mg.generate(1, "small", 7).markdown)
+
+    def test_the_floors_own_settings_are_put_back(self):
+        def settings():
+            return mg._to_data([mg.FLOOR_CFG, mg.FLOOR3_CFG, mg.FLOOR4_CFG, mg.FLOOR6_CFG, mg.FLOOR7_CFG,
+                                mg.FLOOR8_CFG, mg.WITHDRAWAL, mg.GHOUL_STATIONS, mg.SUPPLIERS4])
+        before = settings()
+        for n in (3, 4, 7, 8):
+            mg.generate(n, "small", 3, crew=self.BASE[n] + 25, images=False)
+            self.assertEqual(settings(), before, f"floor {n}")
+        with self.assertRaises(mg.MapgenError):     # a build that fails part-way
+            mg.generate(8, "small", 3, crew=100, place="Atlantis")
+        self.assertEqual(settings(), before)
+        self.assertEqual(mg._CREW, {"floor": None, "shift": 0, "depth": 0})
+        # And the next floor built is its own self.
+        self.assertEqual(mg.generate(8, "small", 3).markdown, mg.generate(8, "small", 3).markdown)
+
+    def test_a_floor_file_and_a_redraw_keep_the_crews_level(self):
+        for n in (1, 4, 6, 7, 8, 11):
+            res = mg.generate(n, "small", 9, crew=self.BASE[n] + 17)
+            again = mg.render_floor_data(json.loads(json.dumps(mg.floor_file_data(res))))
+            self.assertEqual(again.floor.crew_level, self.BASE[n] + 17, f"floor {n}")
+            self.assertEqual((again.markdown, again.svgs), (res.markdown, res.svgs), f"floor {n}")
+            drawn = mg.redraw_floor(res)
+            self.assertEqual((drawn.markdown, drawn.svgs), (res.markdown, res.svgs), f"floor {n}")
+        # A region dealt again on a changed pick is dealt at the crew's level.
+        res = mg.generate(8, "medium", 42, crew=100)
+        res.floor.phase2.choice = "2"
+        want = mg.generate(8, "medium", 42, crew=100, phase2="2")
+        self.assertEqual(mg.redraw_floor(res).markdown, want.markdown)
+        # The level a floor was built for is shown in the edit panel, not changed there.
+        names = {f.key: f for f in mg.edit_fields(res.floor)}
+        self.assertTrue(names["crew_level"].locked)
+
+    def test_what_is_refused(self):
+        for kw, said in (({"floor": 10, "crew": 90}, "floor 10 has no mob levels"),
+                         ({"floor": 8, "crew": 0}, "crew level must be from 1 to 999"),
+                         ({"floor": 8, "crew": 1000}, "crew level must be from 1 to 999")):
+            with self.assertRaises(mg.MapgenError) as e:
+                mg.generate(size="small", seed=1, **kw)
+            self.assertIn(said, str(e.exception))
 
 
 class SettlementAreaTest(unittest.TestCase):

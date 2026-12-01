@@ -405,6 +405,52 @@ shows the map instead of the built-in preview.
 through a generate and checks the write-up, the map list and the rendered preview all
 arrive — this is what CI runs against the packaged builds.
 
+## Crew level: a floor for the crew you have
+
+Every floor is written for the books' crawlers. Carl and Donut reach Floor 8 at about
+Level 70, and that's the crew its zones, deckmasters and rival squads are set against.
+A crew that's ahead of that, or behind it, would find the floor too soft or too hard.
+
+Give the level of your crew's highest crawler as it arrives on the floor, and every
+level on the floor moves by the difference from the level the floor is written for:
+
+```
+python dcc_mapgen.py --floor 8 --seed 42 --crew 100      # written for 70: every level 30 higher
+python dcc_mapgen.py --list-crew-levels                  # what each floor is written for
+```
+
+In the app it's **Crew level**, under the size and seed; on the web page it's **Crew's
+highest level** under **More options**. Both say what the floor in front of you is
+written for. Left blank, the floor is as written.
+
+| Floor | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Written for Level | 1 | 10 | 13 | 27 | 41 | 47 | 63 | 70 | 81 | none | 100 |
+
+- **What moves:** mob bands, bosses, janitors, settlement guards and their mayors,
+  Floor 6's hunters, Floor 7's swarm, Floor 8's deckmasters, keymaster, Legendaries,
+  Uniques, blocking squads and key-holders, Floor 11's bosses, shopkeepers, and the two
+  crawler levels the Bestiary measures bosses against. The Bestiary's stats, hits and
+  cutoffs are worked out from the levels as moved.
+- **What doesn't:** anything else. A band moved whole is rolled the same way, so the
+  same seed gives the same map, mobs, names, loot and other crawlers at any crew level,
+  and a mob keeps its build (a brute stays a brute, with more points). What a dead mob
+  leaves behind on Floor 4 (grubs, hatchlings) stays at Level 1 or 2. Floor 10 is a
+  race with no mob levels, and doesn't take a crew level.
+- **By the same number of levels, not in proportion:** Floor 8's first ring is
+  Level 40–50 for a crew at 70, and 70–80 for a crew at 100. The gaps between a floor's
+  own levels stay as written.
+- **Never below Level 1:** a crew far behind a low floor moves it as far down as its
+  lowest mob allows, and the Summary says so.
+- **The Summary's first line** says the crew level the floor was built for and how far
+  its levels moved. A floor file keeps it, and the floor is drawn again the same way;
+  the edit panel shows it but doesn't change it, since that would mean building the
+  floor again.
+- **The levels a floor is written for** are `MOB_BUILDS.crew_levels` in
+  `data/common.json`: the leaderboard level of the floor before, which is Carl's at the
+  end of that floor's book, and 70 for Floor 8. Change them there if your reading of
+  the books differs.
+
 ## Floor files: make a floor your own
 
 Every floor can be saved as a **floor file**, `floorN_size_seedS.floor.json`, which
@@ -573,7 +619,7 @@ shows a screen reader nothing but the window's title.
 - The first visit downloads Python, a few megabytes, and takes a few seconds to start
   on a phone. After that it is cached.
 - **Every option the desktop app has**, under **More options**, shown for the floors
-  that take it: the countdown, mob levels, and Floor 8's folklore region, starting place and
+  that take it: the countdown, the crew's highest level, mob levels, and Floor 8's folklore region, starting place and
   picks of region for Phases 2 and 3; on Floors 1 and 2 the
   boss-chamber stairwells and the neighborhood stairwell and borough boss sliders; Floor
   9's warlord names, wildcard faction and projected winner and runner-up (picked from the
@@ -1043,6 +1089,7 @@ python dcc_mapgen.py --floor 2 --size large --save maps/     # writes maps/floor
 python dcc_mapgen.py --floor 1 --size massive --seed 1        # Country: 16 Cities, 1 Country Boss
 python dcc_mapgen.py --floor 1 --size continent --seed 1       # Continent: 25 Cities, 1 Continent Boss
 python dcc_mapgen.py --floor 1 --size large --stair-chance 0.5 --borough-boss-rate 0.5
+python dcc_mapgen.py --floor 8 --seed 42 --crew 100            # a crew whose highest is Level 100: every level 30 higher
 
 # Add room-level detail to a neighborhood you already generated and are playing:
 python dcc_mapgen.py --rooms-for my_floor1.md --rooms-for-label C --seed 42 --image roomC.png
@@ -1408,6 +1455,24 @@ Floor 8's Phase 3 has its own group, with its rules written into the test. It ch
   a party without a key is pointed to the region it goes to;
 - nothing else on the floor moved, and a floor file from before Phase 3 gets the
   same one; no blocking squad's words read as a threat sign.
+
+A crew's level has its own group, with the level each floor is written for written
+into the test. It checks:
+- every floor but the Tenth says what level it's written for, and takes a crew level;
+- on every such floor, a crew ahead or behind moves every mob's and boss's level and
+  band by the difference, leaves Floor 4's newly hatched alone, keeps each mob's name,
+  place, tier and build, and gives the same write-up but for its numbers and the same
+  maps; the Summary says the crew's level, the floor's and how far the levels moved;
+- a crew at the floor's own level changes nothing but that line;
+- Floor 8 for a crew at 100: zones in all three regions, Legendaries, Uniques,
+  deckmasters, the keymaster, blocking squads and key-holders are each 30 higher, as
+  are the rule about deckmasters, the map's ring bands, shopkeepers and the leaderboard
+  crawler the Bestiary measures against;
+- levels stop at 1: a Level 2 crew on Floor 3 moves it 7 down and is told that's all;
+- a floor's own settings are put back after a build, and after one that fails;
+- a floor file and a redraw keep the crew's level, a Floor 8 region dealt again on a
+  changed pick is dealt at it, and the edit panel shows it locked;
+- Floor 10, and a level under 1 or over 999, are refused.
 
 Where a Floor 8 squad goes has its own group, with the books' counts written into
 the test. It checks:

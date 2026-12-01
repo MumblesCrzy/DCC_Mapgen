@@ -81,6 +81,9 @@ default; --borough-boss-rate turns that into a probability too.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
+import functools
 import math
 import random
 import re
@@ -179,9 +182,157 @@ def _load_bank(name: str) -> dict:
         sys.exit(f"missing word bank: {path}")
 
 
+_BANK_KEYS = {}        # what each bank file holds, by its name
 for _bank in ("common", "floor1_2", "floor3", "floor4", "floor5", "floor6", "floor7", "floor8", "floor9", "floor10", "floor11"):
+    _BANK_KEYS[_bank] = list(_load_bank(_bank))
     globals().update(_load_bank(_bank))
 MOB_QUIRKS = [tuple(x) for x in MOB_QUIRKS]   # (text, danger modifier)
+
+
+# ---------------------------------------------------------------------------
+# CREW LEVEL
+# Every floor is written for the books' crawlers: MOB_BUILDS.crew_levels has
+# the level its best crawler arrives at. A DM whose crew is ahead of that, or
+# behind, gives its highest level, and every level on the floor moves by the
+# difference: mob bands, bosses, janitors, guards, hunters, deckmasters, rival
+# squads, shopkeepers. Nothing else about the floor changes, since a band
+# moved whole is rolled the same way.
+#
+# The levels are in each floor's settings, and Floor 4's in its bank, so the
+# move is made there, for as long as a floor is being built or drawn, and put
+# back after. A floor remembers the crew level it was built for (crew_level),
+# and is drawn with the same move.
+# ---------------------------------------------------------------------------
+
+# Which of a floor's settings are levels. Floor 10 has none.
+_LEVEL_KEYS = {
+    1: ("mob_band", "janitor_level"),
+    2: ("mob_band", "janitor_level"),
+    3: ("mob_band", "city_boss_level", "janitor_level", "guard_level"),
+    4: ("mob_band", "janitor_level", "mimic_level"),
+    5: ("mob_band", "city_boss_level"),
+    6: ("mob_band", "city_boss_level", "janitor_level", "guard_level", "hunter_level"),
+    7: ("mob_band", "mob_climb", "boss_level"),
+    8: ("ring_bands", "deckmaster_levels", "keymaster_level", "legendary_levels",
+        "unique_level", "door_levels", "holder_levels"),
+    9: ("forest_band",),
+    11: ("boss_level", "former_level"),
+}
+_CREW_LOCK = threading.RLock()
+_CREW = {"floor": None, "shift": 0, "depth": 0}     # the move in force, if one is
+
+
+def _level_slots(floor: int) -> list:
+    """Where a floor's levels are kept, as (holder, key) pairs."""
+    cfg = FLOOR_CFG[floor] if floor in (1, 2) else globals()[f"FLOOR{floor}_CFG"]
+    slots = [(cfg, k) for k in _LEVEL_KEYS[floor]]
+    if floor == 7:
+        slots.append((cfg["pursuer"], "level"))
+    if floor == 4:
+        # Its bank's mobs, but for what a dead mob leaves behind: grubs and
+        # hatchlings start at Level 1 or 2 whoever is on the train.
+        def walk(v):
+            if isinstance(v, dict):
+                if "level" in v and _lowest(v["level"]) > 2:
+                    slots.append((v, "level"))
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+        for name in _BANK_KEYS["floor4"]:
+            walk(globals()[name])
+    return slots
+
+
+def _moved(v, by: int):
+    """A level, a band or a table of them, every level moved."""
+    if isinstance(v, bool) or not isinstance(v, (int, tuple, list, dict)):
+        return v
+    if isinstance(v, int):
+        return v + by
+    if isinstance(v, dict):
+        return {k: _moved(x, by) for k, x in v.items()}
+    return type(v)(_moved(x, by) for x in v)
+
+
+def _lowest(v) -> int:
+    if isinstance(v, dict):
+        v = list(v.values())
+    return min(_lowest(x) for x in v) if isinstance(v, (tuple, list)) else v
+
+
+def crew_base(floor: int) -> Optional[int]:
+    """The level a floor is written for: its best crawler's as they arrive.
+    None for a floor with no levels to move."""
+    return MOB_BUILDS["crew_levels"][str(floor)] if floor in _LEVEL_KEYS else None
+
+
+def crew_shift(floor: int, crew: Optional[int]) -> int:
+    """How far a floor's levels move for a crew whose highest is `crew`: the
+    difference from the level it's written for, but never so far down that its
+    lowest level would drop below 1."""
+    with _CREW_LOCK:
+        if _CREW["depth"]:
+            return _CREW["shift"]
+        if crew is None or crew_base(floor) is None:
+            return 0
+        lowest = min(_lowest(box[k]) for box, k in _level_slots(floor))
+        return max(crew - crew_base(floor), 1 - lowest)
+
+
+@contextlib.contextmanager
+def crew_levels(floor: int, crew: Optional[int]):
+    """Hold a floor's levels where a crew of that level puts them, for as long
+    as it is being built or drawn. Gives how far they moved."""
+    with _CREW_LOCK:
+        if _CREW["depth"]:              # already held, by whatever called this
+            _CREW["depth"] += 1
+            try:
+                yield _CREW["shift"]
+            finally:
+                _CREW["depth"] -= 1
+            return
+        by = crew_shift(floor, crew)
+        saved = [(box, k, box[k]) for box, k in _level_slots(floor)] if by else []
+        for box, k, v in saved:
+            box[k] = _moved(v, by)
+        _CREW.update(floor=floor, shift=by, depth=1)
+        try:
+            yield by
+        finally:
+            for box, k, v in saved:
+                box[k] = v
+            _CREW.update(floor=None, shift=0, depth=0)
+
+
+def _at_crew_level(fn):
+    """Run a function of a floor with that floor's levels where its crew put them."""
+    @functools.wraps(fn)
+    def run(fl, *args, **kwargs):
+        with crew_levels(getattr(fl, "number", 0), getattr(fl, "crew_level", None)):
+            return fn(fl, *args, **kwargs)
+    return run
+
+
+def crew_line(fl) -> Optional[str]:
+    """The Summary's line for a floor built for a crew's level. Read with the
+    floor's levels held (crew_levels), as the write-up is."""
+    crew, base = getattr(fl, "crew_level", None), crew_base(getattr(fl, "number", 0))
+    if crew is None or base is None:
+        return None
+    by = crew_shift(fl.number, crew)
+    said = f"- **Crew level:** the crew's highest crawler arrives at Level {crew}. "
+    if not by:
+        return said + (f"The floor is written for Level {base}, so its levels are as written."
+                       if crew == base else
+                       f"The floor is written for Level {base}, and its lowest mobs are Level 1 "
+                       f"already, so its levels are as written.")
+    said += (f"The floor is written for Level {base}, so every level on it is "
+             f"{abs(by)} {'higher' if by > 0 else 'lower'}.")
+    if by != crew - base:
+        said += " That's as far down as it goes: its lowest mobs are Level 1."
+    return said
 
 # Behavioral quirk: (text, danger modifier in [-1, 0, +1])
 
@@ -868,6 +1019,7 @@ class Floor:
     seed: int
     elite: Optional[Elite] = None
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     collapse_note: str = ""
     guildmaster_form: str = ""
     guildmaster_blurb: str = ""
@@ -964,9 +1116,12 @@ class Generator:
         lo, hi = self.cfg["mob_band"]
         if self.scaling == "distance" and max_distance > 0:
             frac = distance / max_distance
-            center = lo + frac * (hi - lo)
-            a = max(lo, int(round(center - 1)))
-            b = min(hi, int(round(center + 1)))
+            # Rounded as the band is written, so a crew's level moves a
+            # neighborhood's levels whole.
+            s = _CREW["shift"]
+            center = lo + frac * (hi - lo) - s
+            a = max(lo, int(round(center - 1)) + s)
+            b = min(hi, int(round(center + 1)) + s)
             return (a, max(a, b))
         a = self.rng.randint(lo, hi - 1)
         b = min(hi, a + self.rng.randint(1, 2))
@@ -1994,7 +2149,8 @@ def bed_price(floor: int) -> int:
 
 def shopkeeper_levels(floor: int) -> Tuple[int, int]:
     k = SHOP_RULES["shopkeeper_level"]
-    return k["per_floor"] * floor, k["per_floor"] * floor + k["spread"]
+    lo = max(1, k["per_floor"] * floor + _CREW["shift"])     # they move with the floor's levels
+    return lo, lo + k["spread"]
 
 
 def shops_section(floor: int) -> List[str]:
@@ -2375,7 +2531,8 @@ def party_levels(floor: int, beasts: List["MobBuild"]) -> Tuple[int, int, bool]:
     "Top out" is the median of the mobs' band tops, not the highest: Floor 4's
     mimic spawn at the very end of the line would otherwise set the level for
     every boss on the floor. A floor with no ordinary mobs takes it from the bank."""
-    ordinary, leader = MOB_BUILDS["party_levels"][str(floor)]
+    ordinary, leader = (max(1, n + _CREW["shift"])           # a crew's level moves both
+                        for n in MOB_BUILDS["party_levels"][str(floor)])
     tops = sorted(b.band[1] for b in beasts if b.tier == "mob")
     if tops:
         ordinary = tops[len(tops) // 2]
@@ -2422,7 +2579,9 @@ def build_mob(name: str, level: int, tier: str = "mob", *, kind_from: str = "",
     `well_built`. Seeded by the mob itself, so the same mob at the same level is
     always the same build, and statting a floor never moves anything else on it."""
     mb = MOB_BUILDS
-    rng = random.Random(f"build|{name}|{level}|{tier}")
+    # By the level it is written at, so a crew's level moves its points and
+    # leaves what kind of thing it is alone.
+    rng = random.Random(f"build|{name}|{level - _CREW['shift']}|{tier}")
     if kind:
         match = next((t for t in mb["types"] if t["type"] == kind), None)
         weights = list(match["weights"] if match else mb["default_weights"])
@@ -3808,6 +3967,7 @@ def floor_svg(fl, boss_stairs: bool) -> str:
         return render3_svg(fl)
     return render_svg(fl, boss_stairs)
 
+@_at_crew_level
 def floor_svgs(fl, boss_stairs: bool = True) -> List[Tuple[str, str]]:
     """Every map a floor produces, as (filename suffix, SVG source) pairs, in the
     order they should be shown. The main map's suffix is "" and it comes first;
@@ -3849,6 +4009,7 @@ def part_map(fl, path) -> Optional[str]:
     return None
 
 
+@_at_crew_level
 def map_hits(fl, suffix: str, boss_stairs: bool = True) -> List[HitArea]:
     """Where one of a floor's maps (named by its suffix, as floor_svgs names
     them) shows each part of the floor, in the order drawn: the map is drawn
@@ -4025,15 +4186,19 @@ class Floor3:
     seed: int
     number: int = 3
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 def grid_level_range(rng, band, scaling: str, dist: int, max_dist: int) -> Tuple[int, int]:
     """A Floor 3 or 6 cell's mob levels: rising with its distance from the hub,
     or rolled anywhere in the floor's band."""
     lo, hi = band
     if scaling == "distance" and max_dist > 0:
-        c = lo + (dist / max_dist) * (hi - lo)
-        a = max(lo, int(round(c - 2)))
-        b = min(hi, int(round(c + 2)))
+        # Rounded as the band is written, so a crew's level moves a cell's
+        # levels whole (a half rounds to the even number, wherever it falls).
+        s = _CREW["shift"]
+        c = lo + (dist / max_dist) * (hi - lo) - s
+        a = max(lo, int(round(c - 2)) + s)
+        b = min(hi, int(round(c + 2)) + s)
         return (a, max(a, b))
     a = rng.randint(lo, hi - 2)
     return (a, min(hi, a + rng.randint(2, 4)))
@@ -4903,6 +5068,7 @@ class Floor4:
     seed: int
     number: int = 4
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     # One pick per withdrawal stage: {"symptom", "toll", "risen"}, from WITHDRAWAL.
     withdrawal: List[dict] = field(default_factory=list)
     last_day: List[str] = field(default_factory=list)
@@ -5954,6 +6120,7 @@ class Floor5:
     seed: int
     number: int = 5
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     quests: List[Quest] = field(default_factory=list)           # by faction, in order
     achievements: List[list] = field(default_factory=list)      # the books' first
 
@@ -6367,9 +6534,9 @@ F6_RULES = [
     "Grace period: hunters are locked in Zockau for the first 30 hours, then released.",
     "Parties cap at 30. Larger groups are split automatically. Guilds are available.",
     "Stairwells have no timing restriction. One is unguarded in Zockau's park; others are hidden in the valley or sit near city-tier mobs.",
-    "Hunters start at Level 50, can die for real, and drop a Hunter Hand trophy. They earn a scalp for every crawler they kill.",
+    "Hunters start at Level {hunter_level}, can die for real, and drop a Hunter Hand trophy. They earn a scalp for every crawler they kill.",
     "Hunters carry the same gear and spells crawlers do. Offworld tech is contraband: what a party has, it smuggled in.",
-    "Settlement guards are Level 95 Funeral Bells. Same law as Floor 3: don't touch the NPCs where a guard can see.",
+    "Settlement guards are Level {guard_level} Funeral Bells. Same law as Floor 3: don't touch the NPCs where a guard can see.",
     "A wall of thorns advances across the floor as the timer runs down. Nothing behind it survives.",
 ]
 
@@ -6436,7 +6603,7 @@ class Generator6(Generator3):
         for c in base.cells:
             if isinstance(c, Settlement):
                 c.race = self.rng.choice(JUNGLE_RACES)
-                c.guard_level = 95
+                c.guard_level = FLOOR6_CFG["guard_level"]["xl"]
 
         def put(new):
             """Put a settlement in a cell, over whatever was there. A boss that
@@ -6455,7 +6622,7 @@ class Generator6(Generator3):
         zpos = (0, n // 2)
         old = grid[zpos]
         z = Settlement(idx=old.idx, label=old.label, name="Zockau", size="xl", row=0, col=zpos[1],
-                       race="Ursine", guard_level=95, tutorial_guild=False,
+                       race="Ursine", guard_level=FLOOR6_CFG["guard_level"]["xl"], tutorial_guild=False,
                        shops=["outfitter (hunters only)", "trophy broker", "pub strip"],
                        race_guilds=[], class_guilds=[], club=True, quests=[], distance=old.distance, hostile=True)
         put(z)
@@ -6468,7 +6635,7 @@ class Generator6(Generator3):
         south = self.make_settlement(old.idx, old.label, spos[0], spos[1], "xl", old.distance,
                                      name=old.name if isinstance(old, Settlement) else None)
         south.race = self.rng.choice(JUNGLE_RACES)
-        south.guard_level = 95
+        south.guard_level = FLOOR6_CFG["guard_level"]["xl"]
         put(south)
         towns = [c for c in base.cells if isinstance(c, Settlement) and not c.hostile]
         region_names = [c.name for c in base.cells if isinstance(c, Region)]
@@ -6724,6 +6891,8 @@ def render6(fl: Floor6) -> str:
     o.append("## Floor Rules")
     o.append("")
     for r in F6_RULES:
+        r = (r.replace("{hunter_level}", str(FLOOR6_CFG["hunter_level"]))
+             .replace("{guard_level}", str(FLOOR6_CFG["guard_level"]["xl"])))
         o.append(f"- {r}")
     o.append("")
     o.append("## Layout")
@@ -6873,7 +7042,7 @@ def render6_svg(fl: Floor6) -> str:
                 o += _mayor_svg(c, i, x, y + 96)
             else:
                 o.append(_text(x + 10, y + 48, f"{c.size.upper()} settlement — {c.race}", size=12))
-                o.append(_text(x + 10, y + 64, "Funeral Bells L95  •  inn" + ("  •  guild" if c.tutorial_guild else ""), size=11, fill="#444"))
+                o.append(_text(x + 10, y + 64, f"Funeral Bells L{c.guard_level}  •  inn" + ("  •  guild" if c.tutorial_guild else ""), size=11, fill="#444"))
                 clubs = [n for n, on in (("Desperado", c.club), ("Vanquisher", c.club_vanquisher)) if on]
                 if clubs:
                     o.append(_text(x + 10, y + 130, "Clubs: " + ", ".join(clubs), size=11, weight="bold", fill="#1f4a7a"))
@@ -7071,6 +7240,7 @@ class Floor7:
     seed: int
     number: int = 7
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     pursuer: Optional[Pursuer] = None
 
 
@@ -7285,7 +7455,8 @@ def row_band(leg: int, times: int) -> Tuple[int, int]:
     corridor's run elite_bonus higher."""
     (a0, b0), (a1, b1) = FLOOR7_CFG["mob_climb"]
     f = leg / max(1, times - 1)
-    return (int(round(a0 + (a1 - a0) * f)), int(round(b0 + (b1 - b0) * f)))
+    s = _CREW["shift"]      # rounded as written, so a crew's level moves a row whole
+    return (int(round(a0 - s + (a1 - a0) * f)) + s, int(round(b0 - s + (b1 - b0) * f)) + s)
 
 
 def mob_climb_text(times: int) -> str:
@@ -7793,6 +7964,7 @@ FLOOR8_CFG = {
     "deckmaster_levels": [40, 45, 50, 55, 60, 65, 70, 75, 80],
     "keymaster_level": 85,
     "unique_level": (90, 99),
+    "legendary_levels": {3: (78, 90), 2: (66, 72)},     # a Legendary's, by its ring
     "key_km": (10, 15),
     "key_hours": 48,
     "squads_in_region": (60, 300),
@@ -7836,7 +8008,7 @@ F8_RULES = [
     "Totems can be stolen from other squads. At the start of Phase 2 every unplaced totem dissipates and a squad holds exactly six.",
     "Every squad picked its region before the floor began, from 293 of them all over the Earth. Each region has two stairwells, and a squad starts by one of them.",
     "Phase 1 (14 days): explore, capture, build. Difficulty rises with distance from the starting structure. No squad can leave its region.",
-    f"Phase 2: the squad is offered {FLOOR8_CFG['phase2_choices']} other regions and is sent to the one it picks. Ten numbered deckmasters seed it, Level 40 to 80. From #4 on they have bodyguards. The first nine drop tokens; feed all nine to the vending machine to open the keymaster fight. The key opens only the stairwell by your Phase 1 start, back in your own region.",
+    f"Phase 2: the squad is offered {FLOOR8_CFG['phase2_choices']} other regions and is sent to the one it picks. Ten numbered deckmasters seed it, Level {{dm_lo}} to {{dm_hi}}. From #4 on they have bodyguards. The first nine drop tokens; feed all nine to the vending machine to open the keymaster fight. The key opens only the stairwell by your Phase 1 start, back in your own region.",
     f"Phase 3 starts at midnight on December 26th and runs the countdown's last {FLOOR8_CFG['phase3_days']} days. Key-holders are dropped at a random point in their own region and race home. Every squad without a key is offered {' or '.join(map(str, FLOOR8_CFG['phase3_choices']))} regions, and is placed at a key-holder's stairwell door in the one it picks: its only way down is to take that key.",
     "Every surviving squad keeps one T'Ghee card when the floor collapses.",
 ]
@@ -7992,6 +8164,7 @@ class Floor8:
     seed: int
     number: int = 8
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     race_home: Optional[RaceHome] = None     # Phase 3 with a key, dealt after the build
     phase2: Optional[Assault] = None         # where Phase 2 is, dealt after the build
     no_key: Optional[NoKey] = None           # Phase 3 without a key, dealt after the build
@@ -8081,10 +8254,10 @@ def _deal_zones8(rng, W: int, fk: dict) -> List[Zone8]:
     rng.shuffle(outer)
     for z, leg in zip(outer[: max(1, W // 2)], legends):
         z.legendary = leg
-        z.legendary_level = rng.randint(78, 90)
+        z.legendary_level = rng.randint(*FLOOR8_CFG["legendary_levels"][3])
     mid = rng.choice([z for z in zones if z.ring == 2])
     mid.legendary = legends[-1]
-    mid.legendary_level = rng.randint(66, 72)
+    mid.legendary_level = rng.randint(*FLOOR8_CFG["legendary_levels"][2])
 
     # Stairwells: near (ring 1) and far (ring 3, opposite side).
     near_w = rng.randrange(W)
@@ -8327,6 +8500,7 @@ def add_no_key(fl, pick=None) -> None:
     settle_floor8(fl)
 
 
+@_at_crew_level
 def settle_floor8(fl) -> None:
     """Deal again whatever a changed pick has left behind: Phase 2's region if
     it isn't the one picked, and the same for the region a squad without a key
@@ -8769,6 +8943,8 @@ def render8(fl: Floor8) -> str:
     o.append("## Floor Rules")
     o.append("")
     for r in F8_RULES:
+        r = (r.replace("{dm_lo}", str(FLOOR8_CFG["deckmaster_levels"][0]))
+             .replace("{dm_hi}", str(FLOOR8_CFG["deckmaster_levels"][-1])))
         o.append(f"- {r}")
     o.append("")
     o.append("## Phase 1 — Zones")
@@ -9028,6 +9204,7 @@ class Floor9:
     seed: int
     number: int = 9
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 
 class Generator9:
@@ -9347,6 +9524,7 @@ class Floor10:
     seed: int
     number: int = 10
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 
 class Generator10:
@@ -9575,6 +9753,7 @@ class Floor11:
     seed: int
     number: int = 11
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 
 class Generator11:
@@ -9922,17 +10101,17 @@ FLOORS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 # passing it anyway would just be ignored -- but hiding it keeps a panel honest
 # about what actually affects the map in front of you.
 FLOOR_OPTIONS = {
-    1:  {"scaling", "days", "stairs"},
-    2:  {"scaling", "days", "stairs"},
-    3:  {"scaling", "days"},
-    4:  {"days"},
-    5:  {"days"},
-    6:  {"scaling", "days"},
-    7:  {"days"},
-    8:  {"days", "region"},
-    9:  {"days", "floor9"},
+    1:  {"scaling", "days", "stairs", "crew"},
+    2:  {"scaling", "days", "stairs", "crew"},
+    3:  {"scaling", "days", "crew"},
+    4:  {"days", "crew"},
+    5:  {"days", "crew"},
+    6:  {"scaling", "days", "crew"},
+    7:  {"days", "crew"},
+    8:  {"days", "region", "crew"},
+    9:  {"days", "floor9", "crew"},
     10: {"floor10"},
-    11: set(),
+    11: {"crew"},
 }
 
 # Floors 3-11 are named as this module's docstring names them; keep them in step
@@ -10045,12 +10224,17 @@ _COUNT_WORD = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six",
                7: "seven", 8: "eight"}
 
 
+@_at_crew_level
 def _render_floor(fl, floor: int) -> str:
     """Markdown for a built floor. Kept beside the build dispatch so the two lists
     of floors cannot drift apart."""
     renderers = {3: render3, 4: render4, 5: render5, 6: render6, 7: render7, 8: render8,
                  9: render9, 10: render10, 11: render11}
     text = renderers.get(floor, render)(fl)
+    crew = crew_line(fl)
+    if crew:
+        head = "## Summary\n\n"
+        text = text.replace(head, head + crew + "\n", 1)
     # What's switched on, and the loot boxes, exist on every floor, so their
     # sections are added here for all of them rather than taught to nine
     # renderers one at a time. The box section reads the floor's own body, so
@@ -11021,7 +11205,7 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
              boss_stairs: bool = True, stair_chance: float = 1.0,
              borough_boss_rate: float = 1.0, region: Optional[str] = None,
              place: Optional[str] = None, phase2: Optional[str] = None,
-             phase3: Optional[str] = None,
+             phase3: Optional[str] = None, crew: Optional[int] = None,
              warlords: str = "canon", wildcard: bool = False,
              winner: Optional[str] = None, runner_up: Optional[str] = None,
              vehicle: Optional[str] = None, party: int = 2,
@@ -11034,7 +11218,11 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
 
     Pass a roster to continue a campaign: teams still alive carry onto this floor with
     their name, origin and standing intact, and are dealt a fresh fate here. The roster
-    that comes back on the result has been updated and is the one to save."""
+    that comes back on the result has been updated and is the one to save.
+
+    Pass crew, the level of the crew's highest crawler as they arrive, to move
+    every level on the floor by its difference from the level the floor is
+    written for (crew_base). Nothing else about the floor changes."""
     if floor not in FLOORS:
         raise MapgenError(f"floor must be one of {', '.join(map(str, FLOORS))} (got {floor})")
     if size not in SIZE_CFG:
@@ -11046,57 +11234,70 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
     if not 0.0 <= borough_boss_rate <= 1.0:
         raise MapgenError("borough boss rate must be between 0 and 1")
 
+    if crew is not None:
+        if crew_base(floor) is None:
+            raise MapgenError(f"floor {floor} has no mob levels for a crew's level to move")
+        if not 1 <= crew <= 999:
+            raise MapgenError(f"crew level must be from 1 to 999 (got {crew})")
+
     if seed is None:
         seed = random.randrange(1_000_000)
 
-    if floor == 11:
-        fl = Generator11(size, seed).build()
-    elif floor == 10:
-        fl = Generator10(size, seed, vehicle, party).build()
-    elif floor == 9:
-        fl = Generator9(size, seed, days, warlords, wildcard, winner, runner_up).build()
-    elif floor == 8:
-        fl = Generator8(size, seed, days, region, place).build()
-    elif floor == 7:
-        fl = Generator7(size, seed, days).build()
-    elif floor == 6:
-        fl = Generator6(size, scaling, seed, days).build()
-    elif floor == 5:
-        fl = Generator5(size, seed, days).build()
-    elif floor == 4:
-        fl = Generator4(size, seed, days).build()
-    elif floor == 3:
-        fl = Generator3(size, scaling, seed, days).build()
-    else:
-        fl = Generator(floor, size, scaling, seed, days, boss_stairs,
-                       stair_chance, borough_boss_rate).build()
-    if floor in (3, 6):
-        add_mayors(fl)
-        add_outskirts(fl)
-        add_roaming(fl)
-    if floor == 6:
-        add_hunters(fl)
-    if floor == 8:
-        add_creatures(fl)
-        add_race_home(fl)
-        add_phase2(fl, phase2)
-        add_no_key(fl, phase3)
-    if floor == 7:
-        add_pursuer(fl)
+    with crew_levels(floor, crew) as moved:
+        if floor == 11:
+            fl = Generator11(size, seed).build()
+        elif floor == 10:
+            fl = Generator10(size, seed, vehicle, party).build()
+        elif floor == 9:
+            fl = Generator9(size, seed, days, warlords, wildcard, winner, runner_up).build()
+        elif floor == 8:
+            fl = Generator8(size, seed, days, region, place).build()
+        elif floor == 7:
+            fl = Generator7(size, seed, days).build()
+        elif floor == 6:
+            fl = Generator6(size, scaling, seed, days).build()
+        elif floor == 5:
+            fl = Generator5(size, seed, days).build()
+        elif floor == 4:
+            fl = Generator4(size, seed, days).build()
+        elif floor == 3:
+            fl = Generator3(size, scaling, seed, days).build()
+        else:
+            fl = Generator(floor, size, scaling, seed, days, boss_stairs,
+                           stair_chance, borough_boss_rate).build()
+        if crew is not None:
+            if floor == 4 and moved:
+                # Its ghouls and suppliers are rows of the bank: the floor keeps
+                # its own, at the levels they were dealt.
+                fl = copy.deepcopy(fl)
+            fl.crew_level = crew
+        if floor in (3, 6):
+            add_mayors(fl)
+            add_outskirts(fl)
+            add_roaming(fl)
+        if floor == 6:
+            add_hunters(fl)
+        if floor == 8:
+            add_creatures(fl)
+            add_race_home(fl)
+            add_phase2(fl, phase2)
+            add_no_key(fl, phase3)
+        if floor == 7:
+            add_pursuer(fl)
 
-    # Other crawlers are dealt on their own rng stream, after the floor is
-    # built, so every floor can carry a campaign roster through one code path
-    # and changing how teams are dealt cannot shift the floor's own rolls.
-    roster = build_crawler_teams(fl, size, seed, floor, roster)
-    # After the teams, which it reads: a ranked crawler whose group this floor
-    # wiped out dies with it.
-    build_leaderboard(roster, seed, floor)
-    fl.other_crawlers = floor_teams(roster, floor)
-    fl.leaderboard = floor_board(roster)
-    fl.board_news = [(replace(c, history=[]), dict(e)) for c, e in board_news(roster, floor)]
-    text = _render_floor(fl, floor)
+        # Other crawlers are dealt on their own rng stream, after the floor is
+        # built, so every floor can carry a campaign roster through one code path
+        # and changing how teams are dealt cannot shift the floor's own rolls.
+        roster = build_crawler_teams(fl, size, seed, floor, roster)
+        # After the teams, which it reads: a ranked crawler whose group this floor
+        # wiped out dies with it.
+        build_leaderboard(roster, seed, floor)
+        fl.other_crawlers = floor_teams(roster, floor)
+        fl.leaderboard = floor_board(roster)
+        fl.board_news = [(replace(c, history=[]), dict(e)) for c, e in board_news(roster, floor)]
+        text = _render_floor(fl, floor)
 
-    svgs = floor_svgs(fl, boss_stairs) if images else []
+        svgs = floor_svgs(fl, boss_stairs) if images else []
     return GenResult(floor=fl, number=floor, size=size, seed=seed, markdown=text,
                      svgs=svgs, roster=roster, boss_stairs=boss_stairs)
 
@@ -11327,19 +11528,20 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
         fl = _from_data(tree)
     except MapgenError as e:
         raise MapgenError(f"{where}: {e}")
-    if number in (3, 6) and isinstance(getattr(fl, "cells", None), list):
-        add_mayors(fl)              # a file saved before settlements had mayors,
-        add_outskirts(fl)           # outskirts,
-        add_roaming(fl)             # or bosses a range to roam
-    if number == 6 and isinstance(getattr(fl, "hunters", None), list):
-        add_hunters(fl)             # or before hunter parties had members
-    if number == 8 and isinstance(getattr(fl, "zones", None), list):
-        add_creatures(fl)           # or before Floor 8's cards had rarities,
-        add_race_home(fl)           # or before Phase 3,
-        add_phase2(fl)              # or before Phase 2 had a region of its own,
-        add_no_key(fl)              # or a squad without a key had one to go to
-    if number == 7 and isinstance(getattr(fl, "hubs", None), list):
-        add_pursuer(fl)             # or before Floor 7 had a pursuer
+    with crew_levels(number, getattr(fl, "crew_level", None)):
+        if number in (3, 6) and isinstance(getattr(fl, "cells", None), list):
+            add_mayors(fl)              # a file saved before settlements had mayors,
+            add_outskirts(fl)           # outskirts,
+            add_roaming(fl)             # or bosses a range to roam
+        if number == 6 and isinstance(getattr(fl, "hunters", None), list):
+            add_hunters(fl)             # or before hunter parties had members
+        if number == 8 and isinstance(getattr(fl, "zones", None), list):
+            add_creatures(fl)           # or before Floor 8's cards had rarities,
+            add_race_home(fl)           # or before Phase 3,
+            add_phase2(fl)              # or before Phase 2 had a region of its own,
+            add_no_key(fl)              # or a squad without a key had one to go to
+        if number == 7 and isinstance(getattr(fl, "hubs", None), list):
+            add_pursuer(fl)             # or before Floor 7 had a pursuer
     boss_stairs = bool(data.get("boss_stairs", True))
     try:
         text = _render_floor(fl, number)
@@ -11383,7 +11585,7 @@ EDIT_LOCKED = {"idx", "row", "col", "label", "id", "connects_to", "number", "tra
                "kind", "wedge", "ring", "slot", "seed", "size", "spawn", "distance",
                "is_entry", "color", "hex", "region_label", "home", "tier", "grid",
                "wedges", "deckmasters", "floor", "first_seen", "suggested_start",
-               "borough", "city", "zone"}
+               "borough", "city", "zone", "crew_level"}
 EDIT_LOCKED_IN = {("Quadrant", "name"),
                   # A line's yard letter is how it finds its yard; the thorn wall's
                   # side, its schedule; a Floor 8 zone's stairwell, key and vending
@@ -11704,6 +11906,11 @@ def main(argv=None):
                    help="floors 1-2: probability each borough (2x2 block of neighborhoods) gets a "
                         "borough boss at all (default 1.0 = every borough; e.g. 0.5 for roughly "
                         "every other one)")
+    p.add_argument("--crew", type=int, default=None, metavar="LEVEL",
+                   help="your crew's highest level as it arrives: every level on the floor moves by "
+                        "its difference from the level the floor is written for (--list-crew-levels)")
+    p.add_argument("--list-crew-levels", action="store_true",
+                   help="print the level each floor is written for and exit")
     p.add_argument("--region", type=str, default=None,
                    help="floor 8 only: folklore archetype (e.g. 'East Asia', 'Caribbean'); random if omitted")
     p.add_argument("--place", type=str, default=None,
@@ -11820,6 +12027,12 @@ def _run(a) -> None:
             print(f"{arch}: {'; '.join(fk['places'])}")
         return
 
+    if a.list_crew_levels:
+        for n in FLOORS:
+            base = crew_base(n)
+            print(f"Floor {n}: " + ("no mob levels to move" if base is None else f"Level {base}"))
+        return
+
     if a.rooms_for:
         seed = a.seed if a.seed is not None else random.randrange(1_000_000)
         nb, res = regenerate_rooms(a.rooms_for, a.rooms_for_label, a.floor, size=a.size,
@@ -11865,7 +12078,7 @@ def _run(a) -> None:
         res = generate(a.floor, a.size, a.seed, scaling=a.scaling, days=a.days,
                        boss_stairs=not a.no_boss_stairs, stair_chance=a.stair_chance,
                        borough_boss_rate=a.borough_boss_rate, region=a.region,
-                       place=a.place, phase2=a.phase2, phase3=a.phase3,
+                       place=a.place, phase2=a.phase2, phase3=a.phase3, crew=a.crew,
                        warlords=a.warlords, wildcard=a.wildcard, winner=a.winner,
                        runner_up=a.runner_up, vehicle=a.vehicle, party=a.party,
                        images=bool(a.image or a.save is not None), roster=roster)
