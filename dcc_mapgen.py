@@ -7981,8 +7981,9 @@ FLOOR8_CFG = {
     "unique_level": (90, 99),
     "legendary_levels": {3: (78, 90), 2: (66, 72)},     # a Legendary's, by its ring
     # The boss tier a Legendary and a Unique are statted as in the Bestiary:
-    # its points a level, and its dice and attacks a round.
-    "card_tiers": {"Legendary": "borough", "Unique": "city"},
+    # its points a level, and its dice and attacks a round. A Unique is a
+    # demigod in the books, so it is statted as the strongest thing there is.
+    "card_tiers": {"Legendary": "county", "Unique": "floor"},
     "key_km": (10, 15),
     "key_hours": 48,
     "squads_in_region": (60, 300),

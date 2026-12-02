@@ -4857,10 +4857,12 @@ class Floor8RegionsTest(unittest.TestCase):
 
 class Floor8LegendStatsTest(unittest.TestCase):
     """Floor 8's Legendaries and Uniques are in the Bestiary with stats, in
-    every region: a Legendary on a borough boss's points and dice, a Unique on
-    a city boss's, neither poorly built."""
+    every region: a Legendary on a county boss's points and dice, and a Unique,
+    a demigod in the books, on a floor boss's, the most there is; neither
+    poorly built."""
 
-    TIER = {"Legendary": "borough", "Unique": "city"}
+    TIER = {"Legendary": "county", "Unique": "floor"}
+    ATTACKS = {"Legendary": 3, "Unique": 4}
 
     def test_every_legendary_and_unique_is_statted(self):
         for size in ("small", "medium", "large"):
@@ -4885,7 +4887,8 @@ class Floor8LegendStatsTest(unittest.TestCase):
                     self.assertEqual(b.tier, self.TIER[b.title], where)
                     self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points[b.tier] * b.level, where)
                     self.assertEqual(b.poor, "", where)
-                    self.assertTrue(b.is_boss and b.attacks == 2, where)
+                    self.assertTrue(b.is_boss and b.attacks == self.ATTACKS[b.title], where)
+                    self.assertEqual(b.dice[1], 12 if b.title == "Legendary" else 100, where)
                     s = b.stats
                     self.assertIn(f"| {b.name} | {b.where} | {b.level} | {b.title}, as a {b.tier} boss, "
                                   f"{b.kind} | {s['STR']} | {s['DEX']} | {s['CON']} | {s['INT']} | "
@@ -4894,6 +4897,7 @@ class Floor8LegendStatsTest(unittest.TestCase):
                 self.assertEqual(sum(not b.title for b in beasts), 3 * 2 * 3 * fl.wedges, where)
                 self.assertTrue(all(b.tier == "mob" for b in beasts if not b.title), where)
                 self.assertIn("### Bosses against a party", res.markdown)
+                self.assertEqual(self.TIER["Unique"], max(points, key=points.get), where)
                 self.assertEqual(res.markdown.count("Stats are in the Bestiary."), len(want), where)
 
     def test_a_crew_level_moves_them(self):
