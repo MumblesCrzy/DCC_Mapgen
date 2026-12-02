@@ -4855,6 +4855,55 @@ class Floor8RegionsTest(unittest.TestCase):
             self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
 
 
+class Floor8LegendStatsTest(unittest.TestCase):
+    """Floor 8's Legendaries and Uniques are in the Bestiary with stats, in
+    every region: a Legendary on a borough boss's points and dice, a Unique on
+    a city boss's, neither poorly built."""
+
+    TIER = {"Legendary": "borough", "Unique": "city"}
+
+    def test_every_legendary_and_unique_is_statted(self):
+        for size in ("small", "medium", "large"):
+            for seed in (1, 2, 3):
+                res = mg.generate(8, size, seed, images=False)
+                fl, where = res.floor, f"{size} seed {seed}"
+                beasts = mg.floor_bestiary(fl)
+                want = []
+                for city, reg in (("", fl), (fl.phase2.region.place.split(",")[0] + ", ", fl.phase2.region),
+                                  (fl.no_key.region.place.split(",")[0] + ", ", fl.no_key.region)):
+                    for z in reg.zones:
+                        for rarity, text, level in (("Legendary", z.legendary, z.legendary_level),
+                                                    ("Unique", z.unique, z.unique_level)):
+                            if text:
+                                name = mg.creature_name(text)
+                                want.append((rarity, name[0].upper() + name[1:], f"{city}zone {z.label}", level))
+                got = [(b.title, b.name, b.where, b.level) for b in beasts if b.title]
+                self.assertEqual(got, want, where)
+                self.assertEqual(sum(r == "Unique" for r, *_ in want), 3, where)
+                points = mg.MOB_BUILDS["tier_points"]
+                for b in (b for b in beasts if b.title):
+                    self.assertEqual(b.tier, self.TIER[b.title], where)
+                    self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points[b.tier] * b.level, where)
+                    self.assertEqual(b.poor, "", where)
+                    self.assertTrue(b.is_boss and b.attacks == 2, where)
+                    s = b.stats
+                    self.assertIn(f"| {b.name} | {b.where} | {b.level} | {b.title}, as a {b.tier} boss, "
+                                  f"{b.kind} | {s['STR']} | {s['DEX']} | {s['CON']} | {s['INT']} | "
+                                  f"{s['CHA']} | {b.hp:,} |", res.markdown, where)
+                # The zones' own creatures are what they were: ordinary mobs.
+                self.assertEqual(sum(not b.title for b in beasts), 3 * 2 * 3 * fl.wedges, where)
+                self.assertTrue(all(b.tier == "mob" for b in beasts if not b.title), where)
+                self.assertIn("### Bosses against a party", res.markdown)
+                self.assertEqual(res.markdown.count("Stats are in the Bestiary."), len(want), where)
+
+    def test_a_crew_level_moves_them(self):
+        def rows(res):
+            with mg.crew_levels(8, res.floor.crew_level):
+                return [b for b in mg.floor_bestiary(res.floor) if b.title]
+        was, now = rows(mg.generate(8, "medium", 42, images=False)), rows(mg.generate(8, "medium", 42, crew=100, images=False))
+        self.assertEqual([(b.name, b.kind, b.level + 30) for b in was], [(b.name, b.kind, b.level) for b in now])
+
+
 class Floor8SafeRoomsTest(unittest.TestCase):
     """Where Floor 8's safe rooms are. A region has two, four or eight by the
     floor's size, the squad's own and each one it goes to alike. The first is

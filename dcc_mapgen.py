@@ -2394,6 +2394,7 @@ class MobBuild:
     stats: Dict[str, int]
     poor: str = ""             # how it is badly built, if it is
     hit_tier: str = ""         # the COMBAT tier it hits as, if not its own tier's
+    title: str = ""            # what it is called instead of its tier's boss: a Floor 8 "Legendary"
 
     @property
     def hp(self) -> int:
@@ -2687,18 +2688,30 @@ def floor_bestiary(fl) -> List[MobBuild]:
             boss(t.boss, where)
     if isinstance(fl, Floor7) and fl.pursuer:
         out.append(pursuer_build(fl.pursuer))
-    for z in getattr(fl, "zones", None) or []:                     # floor 8
+
+    def zone8(z, where):
+        """A Floor 8 zone's creatures, then its Legendary and the region's
+        Unique if they are here: each on a boss tier's points and dice, and
+        never poorly built."""
         for card in z.creatures:
-            out.append(build_mob(creature_name(card.name), _middle(z.level_range),
-                                 where=f"zone {z.label}", band=tuple(z.level_range),
-                                 description=card.name))
+            out.append(build_mob(creature_name(card.name), _middle(z.level_range), where=where,
+                                 band=tuple(z.level_range), description=card.name))
+        for rarity, text, level in (("Legendary", z.legendary, z.legendary_level),
+                                    ("Unique", z.unique, z.unique_level)):
+            if text and level:
+                name = creature_name(text)
+                b = build_mob(name[:1].upper() + name[1:], level, FLOOR8_CFG["card_tiers"][rarity],
+                              where=where, description=text, default_kind="brute", sentence=True,
+                              well_built=True)
+                b.title = rarity
+                out.append(b)
+
+    for z in getattr(fl, "zones", None) or []:                     # floor 8
+        zone8(z, f"zone {z.label}")
     for part in (getattr(fl, "phase2", None), getattr(fl, "no_key", None)):
         reg = getattr(part, "region", None)                        # floor 8's other regions
         for z in reg.zones if reg is not None else []:
-            for card in z.creatures:
-                out.append(build_mob(creature_name(card.name), _middle(z.level_range),
-                                     where=f"{_city8(reg.place)}, zone {z.label}",
-                                     band=tuple(z.level_range), description=card.name))
+            zone8(z, f"{_city8(reg.place)}, zone {z.label}")
     for name, band in getattr(fl, "forest_mobs", None) or []:      # floor 9
         mob(name, band, "the forest")
     if getattr(fl, "lines", None):                                 # floor 4
@@ -2757,7 +2770,9 @@ def bestiary_section(fl) -> List[str]:
         lo, hi = b.band
         level = f"{b.level}" if lo == hi else f"{b.level} ({lo}–{hi})"
         kind = b.kind + (", poorly built" if b.poor else "")
-        if b.tier != "mob":
+        if b.title:
+            kind = f"{b.title}, as a {b.tier} boss, {kind}"
+        elif b.tier != "mob":
             kind = f"{b.tier} boss, {kind}"
         s = b.stats
         o.append(f"| {b.name} | {b.where} | {level} | {kind} | " +
@@ -7965,6 +7980,9 @@ FLOOR8_CFG = {
     "keymaster_level": 85,
     "unique_level": (90, 99),
     "legendary_levels": {3: (78, 90), 2: (66, 72)},     # a Legendary's, by its ring
+    # The boss tier a Legendary and a Unique are statted as in the Bestiary:
+    # its points a level, and its dice and attacks a round.
+    "card_tiers": {"Legendary": "borough", "Unique": "city"},
     "key_km": (10, 15),
     "key_hours": 48,
     "squads_in_region": (60, 300),
@@ -8856,10 +8874,10 @@ def _zone_lines8(z: Zone8, wedges: int, city: str = "", safe=()) -> List[str]:
     for card in z.creatures:
         o.append(f"  - **{card.rarity}:** {card.name}. Totem: summon {card.duration}. {card.ability}")
     if z.legendary:
-        o.append(f"- **Legendary:** {z.legendary} (Level {z.legendary_level}). Flaggable at 5% like anything else, if you can get it there.")
+        o.append(f"- **Legendary:** {z.legendary} (Level {z.legendary_level}). Flaggable at 5% like anything else, if you can get it there. Stats are in the Bestiary.")
     if z.unique:
         o.append(f"- **Unique:** {z.unique} (Level {z.unique_level}). The region's own legend; "
-                 f"there is only one of its card.")
+                 f"there is only one of its card. Stats are in the Bestiary.")
     for k, room, _ in safe:
         o.append(f"- **Safe room {k}:** {room.what}, {_safe_where8(room)}.")
     o.append(f"- **Ghost hazard:** {z.hazard}")
