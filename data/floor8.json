@@ -613,6 +613,38 @@
    }
   }
  },
+ "SAFE_ROOMS8": {
+  "1": [
+   "a corner bar",
+   "a hotel lobby bar",
+   "an all-night diner",
+   "a basement jazz club",
+   "a coffee shop off the main square",
+   "a food court in an underground arcade",
+   "a noodle counter in a train station concourse",
+   "a rooftop restaurant"
+  ],
+  "2": [
+   "a fast-food restaurant by the highway",
+   "a bowling alley's snack bar",
+   "a dockworkers' canteen",
+   "a student union bar",
+   "a hospital cafeteria",
+   "a strip-mall pizza place",
+   "a truck stop diner",
+   "a stadium concession stand"
+  ],
+  "3": [
+   "a village pub",
+   "a roadside motel's breakfast room",
+   "a petrol station with a lunch counter",
+   "a fishing-harbor chip shop",
+   "a mountain hut that serves soup",
+   "a farm shop tea room",
+   "a park visitor center cafe",
+   "a lakeside boathouse bar"
+  ]
+ },
  "STRUCTURES": [
   "a national capitol building",
   "a cathedral",

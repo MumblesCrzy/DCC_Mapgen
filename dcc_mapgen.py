@@ -7987,15 +7987,18 @@ FLOOR8_CFG = {
     "phase2_choices": 3,
     "phase3_choices": (2, 3),
     "holder_levels": (70, 84),
+    # A region's first safe room is this close to its starting structure, in km.
+    "safe_room_near_km": (4, 9),
 }
 # How far out each ring runs, as a share of the region's radius. The map draws
 # them there too.
 RING_SHARE8 = {1: 0.42, 2: 0.72, 3: 1.0}
 
 # holders: the key-holding squads written up in the region a squad without a
-# key is sent to.
-SIZE8_CFG = {"small": {"wedges": 4, "rivals": 2, "holders": 2}, "medium": {"wedges": 6, "rivals": 4, "holders": 3},
-             "large": {"wedges": 8, "rivals": 6, "holders": 4}}
+# key is sent to. safe_rooms: how many each region has.
+SIZE8_CFG = {"small": {"wedges": 4, "rivals": 2, "holders": 2, "safe_rooms": 2},
+             "medium": {"wedges": 6, "rivals": 4, "holders": 3, "safe_rooms": 4},
+             "large": {"wedges": 8, "rivals": 6, "holders": 4, "safe_rooms": 8}}
 
 F8_RULES = [
     "Squads are unbreakable, five crawlers at most. Each squad has six empty totem slots and must fill them before it can advance.",
@@ -8042,6 +8045,16 @@ class Zone8:
     key_km: Optional[int] = None
     unique: Optional[str] = None         # the region's local legend, in one outer zone
     unique_level: Optional[int] = None
+
+
+@dataclass
+class SafeRoom8:
+    """A safe room in a Floor 8 region: what it is, and where, as a bearing
+    (degrees clockwise from north) and a distance from the starting structure.
+    The zone it is in follows from that."""
+    what: str
+    bearing: int
+    km: int
 
 
 @dataclass
@@ -8103,6 +8116,7 @@ class Region8:
     coastal: bool
     wedges: int
     zones: List[Zone8]
+    safe_rooms: List[SafeRoom8] = field(default_factory=list)
 
 
 @dataclass
@@ -8168,6 +8182,7 @@ class Floor8:
     race_home: Optional[RaceHome] = None     # Phase 3 with a key, dealt after the build
     phase2: Optional[Assault] = None         # where Phase 2 is, dealt after the build
     no_key: Optional[NoKey] = None           # Phase 3 without a key, dealt after the build
+    safe_rooms: List[SafeRoom8] = field(default_factory=list)    # the squad's own region's, dealt after the build
 
 
 class Generator8:
@@ -8430,6 +8445,74 @@ def add_race_home(fl) -> None:
                             rng.choice(keyed) if keyed else "")
 
 
+def _safe_rooms8(fl, reg) -> List[SafeRoom8]:
+    """A region's safe rooms, two, four or eight by the floor's size. The first
+    is a short walk from the starting structure. The rest go round the rings in
+    turn, middle, outer, inner, each in a wedge no other has until every wedge
+    has one, and off to one side of its zone, clear of the zone's name on the
+    map.
+
+    Dealt on a stream of their own, by the region's place, so nothing else on
+    the floor moved and a region has the same safe rooms whenever it is dealt."""
+    c, R, W = FLOOR8_CFG, FLOOR8_CFG["radius_km"], reg.wedges
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|saferooms|{reg.place}")
+    what = {ring: Deck(rng, SAFE_ROOMS8[str(ring)]) for ring in (1, 2, 3)}
+    wedges = Deck(rng, range(W))
+    rooms = [SafeRoom8(what[1].draw(), rng.randrange(360), rng.randint(*c["safe_room_near_km"]))]
+    for k in range(1, SIZE8_CFG.get(fl.size, SIZE8_CFG["medium"])["safe_rooms"]):
+        ring = (2, 3, 1)[(k - 1) % 3]
+        across = rng.choice((rng.uniform(0.12, 0.26), rng.uniform(0.74, 0.88)))
+        outer = R * RING_SHARE8[ring]
+        inner = R * RING_SHARE8[ring - 1] if ring > 1 else outer * 0.45
+        rooms.append(SafeRoom8(what[ring].draw(), int(round((wedges.draw() + across) * 360 / W)) % 360,
+                               int(round(inner + (outer - inner) * rng.uniform(0.2, 0.8)))))
+    return rooms
+
+
+def add_safe_rooms8(fl) -> None:
+    """Deal a Floor 8's safe rooms, in the squad's own region and in each
+    region it goes to, wherever there are none: a floor file from before the
+    floor said where they were gets what a fresh build of its seed would."""
+    if not getattr(fl, "zones", None):
+        return
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    for reg in (fl, getattr(ph, "region", None), getattr(nk, "region", None)):
+        if reg is not None and not getattr(reg, "safe_rooms", None):
+            reg.safe_rooms = _safe_rooms8(fl, reg)
+
+
+def _safe_km8(room) -> int:
+    return min(max(room.km, 0), FLOOR8_CFG["radius_km"])
+
+
+def _compass8(bearing: float) -> str:
+    return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int((bearing % 360 + 22.5) // 45) % 8]
+
+
+def safe_rooms_in8(reg, z=None) -> List[Tuple[int, "SafeRoom8", Optional[Zone8]]]:
+    """A region's safe rooms as (number, room, the zone it is in), numbered as
+    the map numbers them; those in one zone, if a zone is given."""
+    found = [(k, r, f8_zone_at(reg, r.bearing, _safe_km8(r)))
+             for k, r in enumerate(getattr(reg, "safe_rooms", None) or [], start=1)]
+    return [f for f in found if z is None or f[2] is z]
+
+
+def _safe_where8(room) -> str:
+    return f"{_safe_km8(room)} km {_compass8(room.bearing)} of the starting structure"
+
+
+def _safe_rooms_line8(reg) -> str:
+    """ "2, numbered on the map, by distance and direction from the starting
+    structure: 1 in R1W3 (6 km S) and 2 in R2W1 (55 km N)." What each is, is
+    with its zone."""
+    rooms = safe_rooms_in8(reg)
+    if not rooms:
+        return "none."
+    return (f"{len(rooms)}, numbered on the map, by distance and direction from the starting structure: "
+            + and_list(f"{k} in {z.label if z else 'the region'} ({_safe_km8(r)} km {_compass8(r.bearing)})"
+                       for k, r, z in rooms) + ".")
+
+
 def region8(fl, place: str) -> Region8:
     """Another region of a Floor 8, by its place: the same on a seed wherever
     the squad meets it, and whatever else it picks."""
@@ -8439,7 +8522,9 @@ def region8(fl, place: str) -> Region8:
     coastal = rng.random() < 0.5
     zones = _deal_zones8(rng, fl.wedges, fk)
     _zone_creatures8(rng, zones, fk["creatures"])
-    return Region8(arch, place, rng.choice(STRUCTURES), coastal, fl.wedges, zones)
+    reg = Region8(arch, place, rng.choice(STRUCTURES), coastal, fl.wedges, zones)
+    reg.safe_rooms = _safe_rooms8(fl, reg)
+    return reg
 
 
 def _pick8(fl, options, want, what: str) -> str:
@@ -8755,11 +8840,13 @@ def _squad_line8(s, extra: str = "") -> str:
             f"{level}). Totems: {', '.join(s.totems)}.{extra}")
 
 
-def _zone_lines8(z: Zone8, wedges: int, city: str = "") -> List[str]:
-    """A zone in the write-up. Another region's zones carry its city's name in
-    their headings, so no two headings of a floor are the same."""
+def _zone_lines8(z: Zone8, wedges: int, city: str = "", safe=()) -> List[str]:
+    """A zone in the write-up, with the safe rooms in it. Another region's zones
+    carry its city's name in their headings, so no two headings of a floor are
+    the same."""
     tags = []
     if z.stairwell: tags.append(f"{z.stairwell.upper()} STAIRWELL")
+    if safe: tags.append("SAFE ROOM" + (f" x{len(safe)}" if len(safe) > 1 else ""))
     if z.deckmasters: tags.append("deckmaster " + ", ".join(f"#{d}" for d in z.deckmasters))
     if z.vending: tags.append("VENDING MACHINE")
     if z.key: tags.append(f"KEY ({z.key_km} km)")
@@ -8773,6 +8860,8 @@ def _zone_lines8(z: Zone8, wedges: int, city: str = "") -> List[str]:
     if z.unique:
         o.append(f"- **Unique:** {z.unique} (Level {z.unique_level}). The region's own legend; "
                  f"there is only one of its card.")
+    for k, room, _ in safe:
+        o.append(f"- **Safe room {k}:** {room.what}, {_safe_where8(room)}.")
     o.append(f"- **Ghost hazard:** {z.hazard}")
     o.append("")
     return o
@@ -8804,7 +8893,7 @@ def _region_zones8(reg) -> List[str]:
     o = [f"### Zones of {reg.place}", "",
          "Wedge 1 is north; wedges run clockwise. Rings run outward from the starting structure.", ""]
     for z in reg.zones:
-        o += _zone_lines8(z, reg.wedges, _city8(reg.place))
+        o += _zone_lines8(z, reg.wedges, _city8(reg.place), safe_rooms_in8(reg, z))
     return o
 
 
@@ -8834,6 +8923,7 @@ def phase2_section(fl) -> List[str]:
         o.append(f"- **Landmarks:** token vending machine in {vend.label} ({vend.environment}); the key is "
                  f"marked in {keyz.label}, {keyz.key_km} km out, {c['key_hours']} hours to reach it once "
                  f"it appears.")
+        o.append(f"- **Safe rooms:** {_safe_rooms_line8(reg)}")
         o.append("")
         o += _region_zones8(reg)
     o.append("## Phase 2 — Deckmasters")
@@ -8878,6 +8968,7 @@ def no_key_section(fl) -> List[str]:
                  f"({_wedge_dir(door.wedge, reg.wedges)}, {door.environment}). "
                  + (f"{others} other squad{'s are' if others != 1 else ' is'} placed there with you."
                     if others else "Yours is the only squad placed there."))
+    o.append(f"- **Safe rooms:** {_safe_rooms_line8(reg)}")
     o.append("- **Taking a key:** a stairwell opens to its squad's key and nothing else. Take the key off "
              "that squad, alive or dead, before it's through the door, and the stairwell opens for "
              "whoever holds it. One key takes one squad down: every other squad at the door wants "
@@ -8926,6 +9017,7 @@ def render8(fl: Floor8) -> str:
     far = next(z for z in fl.zones if z.stairwell == "far")
     o.append(f"- **Stairwells:** near — {near.label} ({_wedge_dir(near.wedge, fl.wedges)}, {near.environment}); "
              f"far — {far.label} ({_wedge_dir(far.wedge, fl.wedges)}, {far.environment}). Your key opens the near one only.")
+    o.append(f"- **Safe rooms:** {_safe_rooms_line8(fl)}")
     p2 = ph.region.zones if ph is not None and ph.region is not None else fl.zones
     vend = next(z for z in p2 if z.vending)
     keyz = next(z for z in p2 if z.key)
@@ -8955,7 +9047,7 @@ def render8(fl: Floor8) -> str:
         o.append(f"### Ring {ring}")
         o.append("")
         for z in [zz for zz in fl.zones if zz.ring == ring]:
-            o += _zone_lines8(z, fl.wedges)
+            o += _zone_lines8(z, fl.wedges, safe=safe_rooms_in8(fl, z))
     o.extend(phase2_section(fl))
     o.extend(race_home_section(fl))
     o.extend(no_key_section(fl))
@@ -9087,6 +9179,17 @@ def render8_svg(fl: Floor8, phase: int = 1) -> str:
             o.append(_text(tx, yy, f"{z.stairwell.upper()} STAIRWELL", size=9, weight="bold", anchor="middle", fill="#111"))
             o.append(_stair_icon(tx - 7, yy + 4))
     o.append(_text(cx, cy + 34, "START", size=10, weight="bold", anchor="middle"))
+    # Safe rooms, each a numbered square where it is.
+    for k, room, _ in safe_rooms_in8(reg):
+        sx, sy = spot(room.bearing, _safe_km8(room))
+        o.append(f'<rect x="{_px(sx - 8)}" y="{_px(sy - 8)}" width="16" height="16" rx="2" '
+                 f'fill="#3a6ea5" stroke="#fff" stroke-width="2"/>')
+        o.append(_text(sx, sy + 4, str(k), size=11, weight="bold", anchor="middle", fill="#fff"))
+        _hit(base + ("safe_rooms", k - 1), "rect", sx - 10, sy - 10, 20, 20)
+    if getattr(reg, "safe_rooms", None):
+        o.append(f'<rect x="{W - 122}" y="46" width="14" height="14" rx="2" fill="#3a6ea5" '
+                 f'stroke="#fff" stroke-width="2"/>')
+        o.append(_text(W - 102, 58, "safe room", size=12, fill="#555"))
     if rh is not None:
         (dx, dy), _, ink = drops[0]
         o.append(f'<circle cx="{dx}" cy="{dy}" r="7" fill="{ink}" stroke="#fff" stroke-width="2"/>')
@@ -11282,6 +11385,7 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
             add_race_home(fl)
             add_phase2(fl, phase2)
             add_no_key(fl, phase3)
+            add_safe_rooms8(fl)
         if floor == 7:
             add_pursuer(fl)
 
@@ -11539,7 +11643,8 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
             add_creatures(fl)           # or before Floor 8's cards had rarities,
             add_race_home(fl)           # or before Phase 3,
             add_phase2(fl)              # or before Phase 2 had a region of its own,
-            add_no_key(fl)              # or a squad without a key had one to go to
+            add_no_key(fl)              # a squad without a key had one to go to,
+            add_safe_rooms8(fl)         # or the floor said where its safe rooms are
         if number == 7 and isinstance(getattr(fl, "hubs", None), list):
             add_pursuer(fl)             # or before Floor 7 had a pursuer
     boss_stairs = bool(data.get("boss_stairs", True))

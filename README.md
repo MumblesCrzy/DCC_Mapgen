@@ -39,7 +39,7 @@ A procedural floor/map generator in the style of the *Dungeon Crawler Carl* book
   - **Uses:** the lower the threat, the fewer parties a tube takes before it closes: a zero tube once, a puzzle tube twice, up to five for Lv 4. Tubes are one way. The slow tubes are the trap: two zero tubes in a row and the countdown wins.
   - **Where you start:** the pods open in order, and the write-up says where the party is in the pack, front, middle or back (rolled per seed; editable). From the middle, the zero tubes of the first half of the course are closed by the time you reach them; from the back, every zero tube is, and the puzzle tubes of the first half too. The write-up marks each closed tube, and the map strikes it through.
   - **Hubs:** every one is a pitstop, and each rolls what it has: a safe room three times in four, a shop three in five, a guild hall one in five, and an entrance to the Desperado Club and to Club Vanquisher one in four each (the odds are `FLOOR7_CFG["pitstop"]`). The write-up and the map say what each has; now and then a hub is a bare junction. The map draws the course top to bottom, a card per hub listing its tubes in colour by band, and a line to each hub its tubes reach. Click a hub or a tube to edit it. The floor's two canon achievements are listed, and reach the box suggestions.
-- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder. The write-up gives all three phases: Phase 1's zones and their creatures, Phase 2's region and deckmasters, and Phase 3, the race home or, without a key, another region. The Summary gives the days each runs (1–14, 15–17 and 18–21 on the usual 21-day countdown).
+- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder. The write-up gives all three phases: Phase 1's zones and their creatures, Phase 2's region and deckmasters, and Phase 3, the race home or, without a key, another region. The Summary gives the days each runs (1–14, 15–17 and 18–21 on the usual 21-day countdown). Every region has safe rooms, 2, 4 or 8 by the floor's size (small, medium, large): each is in its zone's write-up, with what it is and how far and which way it is from the starting structure, and is a numbered square on its region's map. The first is always 4–9 km from the start; the rest are spread over the rings and wedges. What a safe room is comes from `SAFE_ROOMS8` in `data/floor8.json`, and how many from `SIZE8_CFG`.
   - **Where on Earth:** a squad is somewhere different in each phase, and the floor has three maps.
     - **Phase 1** is in the region the squad picked for itself. In the books that's one of 293 regions all over the Earth; here it's any of the 60 places in `data/floor8.json`. `--place Havana` (or **Starting place** in the app and on the page) picks it, and the place says which folklore region it's in. `--list-places` names them all. Left alone, the seed picks.
     - **Phase 2** is somewhere else. The squad is offered three other regions, each of a different folklore and none its own (the books' announcement says "at least two"), and goes to one. That region has a map of its own, **Phase 2 region**, with its own zones and creatures; the deckmasters, the vending machine and the key are on it, not on the squad's own map. Its two stairwells belong to the squads that started there.
@@ -486,8 +486,8 @@ A panel opens to the right of the map:
     named train by its line in the key, and a hub by its line in the guild key.
   - **Floor 5:** a quadrant by its slice; its faction, mob, sites, castle and ruler by
     their lines; the castle by its marker; the factions by the line under the map.
-  - **Floor 8:** a zone by its slice of its ring and Phase 3 by its drop marker or its
-    line under the map; on Phase 2's map a deckmaster by its zone's DM line; on the
+  - **Floor 8:** a zone by its slice of its ring, a safe room by its numbered square,
+    and Phase 3 by its drop marker or its line under the map; on Phase 2's map a deckmaster by its zone's DM line; on the
     map for a squad without a key, a key-holder by its numbered drop.
   - **Floor 9:** a team by its slice, and a stairwell chamber by its icon.
   - **Floor 10:** on each heat's map, the heat, a segment (its number or its hazard),
@@ -1473,6 +1473,20 @@ into the test. It checks:
 - a floor file and a redraw keep the crew's level, a Floor 8 region dealt again on a
   changed pick is dealt at it, and the edit panel shows it locked;
 - Floor 10, and a level under 1 or over 999, are refused.
+
+Floor 8's safe rooms have their own group. It checks:
+- every region, the squad's own and each it goes to, has 2, 4 or 8 by size, no place
+  twice, each inside the region;
+- the first is 4–9 km from the start, the rest go round the rings in turn in wedges
+  of their own, and what each is suits its ring;
+- the Summary and each region's section list them by zone, distance and direction,
+  a zone's heading says it has one, and each has its line in its zone;
+- each map has a numbered square for each, in the slice of the zone it's said to be
+  in, and a click on one finds it;
+- a floor with its safe rooms taken away is otherwise the same floor; a region has
+  the same ones however the squad reaches it, at any crew level;
+- a floor file from before gets what a fresh build would, and one moved in the edit
+  panel moves zone in the write-up.
 
 Where a Floor 8 squad goes has its own group, with the books' counts written into
 the test. It checks:

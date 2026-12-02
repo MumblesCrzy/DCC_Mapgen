@@ -4583,6 +4583,7 @@ class RaceHomeTest(unittest.TestCase):
         base = mg.Generator8("medium", 4242, None).build()
         mg.add_creatures(base)
         mg.add_phase2(base)
+        mg.add_safe_rooms8(base)
         bare = dataclasses.replace(res.floor, race_home=None, no_key=None, other_crawlers=[])
         self.assertEqual(mg._to_data(bare), mg._to_data(base))
         with tempfile.TemporaryDirectory() as tmp:
@@ -4852,6 +4853,149 @@ class Floor8RegionsTest(unittest.TestCase):
         owners, _ = mg._sign_index()
         for text in mg.HOLDER_PLANS:
             self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
+
+
+class Floor8SafeRoomsTest(unittest.TestCase):
+    """Where Floor 8's safe rooms are. A region has two, four or eight by the
+    floor's size, the squad's own and each one it goes to alike. The first is
+    a short walk from the starting structure; the rest are spread over the
+    rings and wedges. Each is in its zone's write-up and numbered on its
+    region's map."""
+
+    COUNT = {"small": 2, "medium": 4, "large": 8}
+    SQUARE = 'fill="#3a6ea5"'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.floors = {(size, seed): mg.generate(8, size, seed)
+                      for size in ("small", "medium", "large") for seed in range(1, 7)}
+
+    @staticmethod
+    def _regions(fl):
+        return (((), fl), (("phase2", "region"), fl.phase2.region), (("no_key", "region"), fl.no_key.region))
+
+    def test_two_four_or_eight_in_every_region(self):
+        for (size, seed), res in self.floors.items():
+            for _, reg in self._regions(res.floor):
+                where = f"{size} seed {seed}, {reg.place}"
+                rooms = reg.safe_rooms
+                self.assertEqual(len(rooms), self.COUNT[size], where)
+                for r in rooms:
+                    self.assertTrue(0 <= r.bearing < 360 and 0 < r.km <= mg.FLOOR8_CFG["radius_km"], where)
+                    self.assertIn(r.what, [w for ws in mg.SAFE_ROOMS8.values() for w in ws], where)
+                self.assertEqual(len({r.what for r in rooms}), len(rooms), f"{where}: one place twice")
+
+    def test_the_first_is_by_the_start_and_the_rest_are_spread_out(self):
+        for (size, seed), res in self.floors.items():
+            for _, reg in self._regions(res.floor):
+                where = f"{size} seed {seed}, {reg.place}"
+                found = mg.safe_rooms_in8(reg)
+                self.assertEqual([k for k, _, _ in found], list(range(1, len(found) + 1)), where)
+                self.assertTrue(4 <= found[0][1].km <= 9, where)
+                # Round the rings in turn: the first by the start, then middle, outer, inner.
+                self.assertEqual([z.ring for _, _, z in found], [1, 2, 3, 1, 2, 3, 1, 2][:len(found)], where)
+                # No wedge has a second until every wedge has one.
+                wedges = [z.wedge for _, _, z in found[1:]]
+                self.assertEqual(len(set(wedges)), len(wedges), where)
+                # What it is suits its ring: a village pub is not downtown.
+                for _, r, z in found:
+                    self.assertIn(r.what, mg.SAFE_ROOMS8[str(z.ring)], where)
+
+    def test_they_are_in_the_write_up(self):
+        for (size, seed), res in self.floors.items():
+            fl, md = res.floor, res.markdown
+            for base, reg in self._regions(fl):
+                where = f"{size} seed {seed}, {reg.place}"
+                n = self.COUNT[size]
+                first = mg.safe_rooms_in8(reg)[0]
+                self.assertIn(f"- **Safe rooms:** {n}, numbered on the map, by distance and direction "
+                              f"from the starting structure: 1 in {first[2].label} ({first[1].km} km ", md, where)
+                city = "" if reg is fl else reg.place.split(",")[0] + " "
+                for z in reg.zones:
+                    mine = mg.safe_rooms_in8(reg, z)
+                    head = next(ln for ln in md.split("\n") if ln.startswith(f"#### {city}{z.label} ("))
+                    self.assertEqual("SAFE ROOM" in head, bool(mine), f"{where} {z.label}")
+                    self.assertEqual(f"SAFE ROOM x{len(mine)}" in head, len(mine) > 1, f"{where} {z.label}")
+                for k, r, z in mg.safe_rooms_in8(reg):
+                    self.assertIn(f"- **Safe room {k}:** {r.what}, {r.km} km {mg._compass8(r.bearing)} "
+                                  f"of the starting structure.", md, where)
+            self.assertEqual(md.count("- **Safe rooms:** "), 3, f"{size} seed {seed}")
+            self.assertEqual(md.count("- **Safe room "), 3 * self.COUNT[size], f"{size} seed {seed}")
+
+    def test_they_are_numbered_on_each_map(self):
+        for (size, seed), res in self.floors.items():
+            fl, where = res.floor, f"{size} seed {seed}"
+            for (base, reg), (suffix, svg) in zip(self._regions(fl), res.svgs):
+                # One square each, and one for the key.
+                self.assertEqual(svg.count(self.SQUARE), self.COUNT[size] + 1, f"{where} {suffix}")
+                self.assertIn(">safe room<", svg, f"{where} {suffix}")
+                hits = [h for h in mg.map_hits(fl, suffix) if "safe_rooms" in h.path]
+                self.assertEqual([h.path for h in hits],
+                                 [base + ("safe_rooms", k) for k in range(self.COUNT[size])], f"{where} {suffix}")
+                # A square is in the slice of the zone it is said to be in.
+                zones = [h for h in mg.map_hits(fl, suffix) if len(h.path) > 1 and h.path[-2] == "zones"]
+                for h, (k, r, z) in zip(hits, mg.safe_rooms_in8(reg)):
+                    x, y = h.box[0] + h.box[2] / 2, h.box[1] + h.box[3] / 2
+                    under = next((zh for zh in zones if zh.contains(x, y)), None)
+                    if under is None:       # the first can be right by the start, inside every slice
+                        self.assertEqual(k, 1, f"{where} {suffix}")
+                    else:
+                        self.assertIs(reg.zones[under.path[-1]], z, f"{where} {suffix}")
+            self.assertEqual(mg.part_map(fl, ("phase2", "region", "safe_rooms", 0)), "_phase2")
+            self.assertEqual(mg.part_map(fl, ("no_key", "region", "safe_rooms", 0)), "_phase3")
+
+    def test_nothing_else_on_the_floor_moved(self):
+        """They are dealt on a stream of their own: a floor with its safe rooms
+        taken away is what it was before it had any, but for their lines."""
+        res = mg.generate(8, "medium", 42)
+        bare = mg.render_floor_data(json.loads(json.dumps(mg.floor_file_data(res))))
+        for _, reg in self._regions(bare.floor):
+            reg.safe_rooms = []
+        without = mg.redraw_floor(bare).markdown
+        self.assertIn("- **Safe rooms:** none.", without)
+
+        def rest(md):
+            lines = [ln for ln in md.split("\n") if not ln.startswith("- **Safe room")]
+            return [re.sub(r" — $", "", re.sub(r"SAFE ROOM( x\d)?(; )?", "", ln)).rstrip("; ") if ln.startswith("#### ") else ln for ln in lines]
+        self.assertEqual(rest(res.markdown), rest(without))
+        self.assertNotEqual(res.markdown, without)
+
+    def test_a_region_keeps_its_safe_rooms_however_it_is_reached(self):
+        a = mg.generate(8, "large", 9, images=False).floor
+        b = mg.generate(8, "large", 9, phase2="2", images=False).floor
+        b2 = mg.generate(8, "large", 9, phase2="2", crew=100, images=False).floor
+        self.assertEqual(mg._to_data(a.safe_rooms), mg._to_data(b.safe_rooms))
+        self.assertNotEqual(mg._to_data(a.phase2.region.safe_rooms), mg._to_data(b.phase2.region.safe_rooms))
+        self.assertEqual(mg._to_data(b.phase2.region.safe_rooms), mg._to_data(b2.phase2.region.safe_rooms))
+        # A region dealt again on a changed pick has its own.
+        res = mg.generate(8, "large", 9)
+        mg.edit_set(res.floor, ["phase2", "choice"], "2")
+        mg.redraw_floor(res)
+        self.assertEqual(mg._to_data(res.floor.phase2.region.safe_rooms),
+                         mg._to_data(b.phase2.region.safe_rooms))
+
+    def test_an_older_floor_file_gets_them(self):
+        res = mg.generate(8, "medium", 4242)
+        data = json.loads(json.dumps(mg.floor_file_data(res)))
+        for part in (data["data"], data["data"]["phase2"]["region"], data["data"]["no_key"]["region"]):
+            del part["safe_rooms"]
+        back = mg.render_floor_data(data)
+        self.assertEqual((back.markdown, back.svgs), (res.markdown, res.svgs))
+
+    def test_a_safe_room_moved_in_the_panel_moves_zone(self):
+        res = mg.generate(8, "small", 5)
+        fl = res.floor
+        fields = {f.key: f for f in mg.edit_fields(fl.safe_rooms[1])}
+        self.assertEqual(set(fields), {"what", "bearing", "km"})
+        self.assertFalse(any(f.locked for f in fields.values()))
+        mg.edit_set(fl, ["safe_rooms", 1, "what"], "a karaoke bar")
+        mg.edit_set(fl, ["safe_rooms", 1, "bearing"], 100)
+        mg.edit_set(fl, ["safe_rooms", 1, "km"], 90)
+        md = mg.redraw_floor(res).markdown
+        self.assertIn("2 in R3W2 (90 km E)", md)
+        head = next(ln for ln in md.split("\n") if ln.startswith("#### R3W2 ("))
+        self.assertIn("SAFE ROOM", head)
+        self.assertIn("- **Safe room 2:** a karaoke bar, 90 km E of the starting structure.", md)
 
 
 class CrewLevelTest(unittest.TestCase):
