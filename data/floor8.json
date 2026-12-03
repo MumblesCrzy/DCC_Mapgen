@@ -695,10 +695,6 @@
    "plays": "narrates; it can't arrive unseen, and the other squad hears the plan."
   },
   {
-   "name": "Bargainer",
-   "plays": "names a price each time it's summoned (a potion, a card played, a promise); paid, +15% damage; refused, -15%."
-  },
-  {
    "name": "Cowardly",
    "plays": "unsummons itself at 20% health, so it's never dropped."
   },
