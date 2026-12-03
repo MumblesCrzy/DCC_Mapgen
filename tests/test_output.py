@@ -3698,7 +3698,7 @@ class BestiaryTest(unittest.TestCase):
             n = 1 + b.level // 5
             main = "INT" if b.kind == "caster" else "STR"
             return n, die, attacks, n * die + b.stats[main] // 3, main
-        elite = b.tier in ("mayor", "hunter") or b.name.startswith("Elite ")
+        elite = b.tier in ("mayor", "hunter") or b.name.startswith("Elite ") or b.hit_tier == "elite"
         die, attacks = self.MOB_DICE["elite" if elite else "ordinary"]
         n = 1 + b.level // 5
         trick = b.stats["INT"] if b.stats["INT"] >= 3 else 0
@@ -4584,6 +4584,7 @@ class RaceHomeTest(unittest.TestCase):
         mg.add_creatures(base)
         mg.add_phase2(base)
         mg.add_safe_rooms8(base)
+        mg.add_totem_traits(base)
         bare = dataclasses.replace(res.floor, race_home=None, no_key=None, other_crawlers=[])
         self.assertEqual(mg._to_data(bare), mg._to_data(base))
         with tempfile.TemporaryDirectory() as tmp:
@@ -4879,11 +4880,11 @@ class Floor8LegendStatsTest(unittest.TestCase):
                             if text:
                                 name = mg.creature_name(text)
                                 want.append((rarity, name[0].upper() + name[1:], f"{city}zone {z.label}", level))
-                got = [(b.title, b.name, b.where, b.level) for b in beasts if b.title]
+                got = [(b.title, b.name, b.where, b.level) for b in beasts if b.tier != "mob"]
                 self.assertEqual(got, want, where)
                 self.assertEqual(sum(r == "Unique" for r, *_ in want), 3, where)
                 points = mg.MOB_BUILDS["tier_points"]
-                for b in (b for b in beasts if b.title):
+                for b in (b for b in beasts if b.tier != "mob"):
                     self.assertEqual(b.tier, self.TIER[b.title], where)
                     self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points[b.tier] * b.level, where)
                     self.assertEqual(b.poor, "", where)
@@ -4893,9 +4894,8 @@ class Floor8LegendStatsTest(unittest.TestCase):
                     self.assertIn(f"| {b.name} | {b.where} | {b.level} | {b.title}, as a {b.tier} boss, "
                                   f"{b.kind} | {s['STR']} | {s['DEX']} | {s['CON']} | {s['INT']} | "
                                   f"{s['CHA']} | {b.hp:,} |", res.markdown, where)
-                # The zones' own creatures are what they were: ordinary mobs.
-                self.assertEqual(sum(not b.title for b in beasts), 3 * 2 * 3 * fl.wedges, where)
-                self.assertTrue(all(b.tier == "mob" for b in beasts if not b.title), where)
+                # The zones' own creatures are still mobs, two a zone.
+                self.assertEqual(sum(b.tier == "mob" for b in beasts), 3 * 2 * 3 * fl.wedges, where)
                 self.assertIn("### Bosses against a party", res.markdown)
                 self.assertEqual(self.TIER["Unique"], max(points, key=points.get), where)
                 self.assertEqual(res.markdown.count("Stats are in the Bestiary."), len(want), where)
@@ -4903,9 +4903,141 @@ class Floor8LegendStatsTest(unittest.TestCase):
     def test_a_crew_level_moves_them(self):
         def rows(res):
             with mg.crew_levels(8, res.floor.crew_level):
-                return [b for b in mg.floor_bestiary(res.floor) if b.title]
+                return [b for b in mg.floor_bestiary(res.floor) if b.tier != "mob"]
         was, now = rows(mg.generate(8, "medium", 42, images=False)), rows(mg.generate(8, "medium", 42, crew=100, images=False))
         self.assertEqual([(b.name, b.kind, b.level + 30) for b in was], [(b.name, b.kind, b.level) for b in now])
+
+
+class Floor8TotemTest(unittest.TestCase):
+    """Floor 8's totems are worth catching, and worth catching together. A
+    zone's creature is statted by its card's rarity, on more points than an
+    ordinary mob and harder dice the rarer it is. Every card has a bond, the
+    creature's own wherever it is caught, and bonds out together do more. A
+    Mythic, Legendary or Unique card has a personality."""
+
+    BUILD = {"Common": (2, 6, 1), "Uncommon": (2, 8, 1), "Rare": (3, 8, 1),
+             "Very Rare": (3, 8, 2), "Mythic": (4, 10, 2)}       # points a level, die, attacks
+    MINDED = ("Mythic", "Legendary", "Unique")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.floors = {(size, seed): mg.generate(8, size, seed, images=False)
+                      for size in ("small", "medium", "large") for seed in (1, 2, 3)}
+
+    @staticmethod
+    def _regions(fl):
+        return (fl, fl.phase2.region, fl.no_key.region)
+
+    @staticmethod
+    def _cards(reg):
+        return [c for z in reg.zones for c in z.creatures + [x for x in (z.legendary_card, z.unique_card) if x]]
+
+    def test_a_creature_is_statted_by_its_cards_rarity(self):
+        for (size, seed), res in self.floors.items():
+            fl, where = res.floor, f"{size} seed {seed}"
+            beasts = [b for b in mg.floor_bestiary(fl) if b.tier == "mob"]
+            cards = [c for reg in self._regions(fl) for z in reg.zones for c in z.creatures]
+            self.assertEqual([b.title for b in beasts], [c.rarity for c in cards], where)
+            for b in beasts:
+                points, die, attacks = self.BUILD[b.title]
+                self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points * b.level, f"{where} {b.name}")
+                self.assertEqual((b.dice[1], b.attacks), (die, attacks), f"{where} {b.name}")
+                if b.title not in ("Common", "Uncommon"):
+                    self.assertEqual(b.poor, "", f"{where} {b.name}")
+                self.assertIn(f"| {b.name} | {b.where} | {b.level} ({b.band[0]}–{b.band[1]}) | {b.title}, "
+                              f"{b.kind}", res.markdown, where)
+            self.assertIn("Common 2, Uncommon 2, Rare 3, Very Rare 3, Mythic 4, Legendary 5, Unique 9 a level.",
+                          res.markdown)
+            # An ordinary crawler is still read from the zones' own creatures.
+            self.assertTrue(mg.party_levels(8, mg.floor_bestiary(fl))[2], where)
+
+    def test_rarer_is_stronger(self):
+        """At one level, each rarity's hardest round is no softer than the one below's."""
+        was = 0
+        for rarity, (points, hits) in mg.FLOOR8_CFG["card_builds"].items():
+            b = mg.build_mob("Kelpies", 60, per_level=points, hit_tier=hits, well_built=True)
+            self.assertGreaterEqual(b.round_max, was, rarity)
+            was = b.round_max
+        plain = mg.build_mob("Kelpies", 60, well_built=True)
+        common = mg.build_mob("Kelpies", 60, per_level=2, hit_tier="ordinary", well_built=True)
+        self.assertGreater(common.hp, plain.hp)
+
+    def test_every_card_has_a_bond(self):
+        bonds = [b["name"] for b in mg.TOTEM_BONDS]
+        self.assertEqual(len(bonds), 6)
+        # Each pairs with another, round in a ring.
+        self.assertEqual(sorted(b["with"] for b in mg.TOTEM_BONDS), sorted(bonds))
+        self.assertTrue(all(b["with"] != b["name"] for b in mg.TOTEM_BONDS))
+        seen = set()
+        for (size, seed), res in self.floors.items():
+            for reg in self._regions(res.floor):
+                for card in self._cards(reg):
+                    self.assertIn(card.bond, bonds, f"{size} seed {seed}")
+                    self.assertEqual(card.bond, mg.card_bond(card.name), card.name)
+                    seen.add(card.bond)
+        self.assertEqual(seen, set(bonds))
+        self.assertEqual(mg.card_bond("Kelpies (water horses)"), mg.card_bond("kelpies"))
+
+    def test_a_high_card_has_a_personality(self):
+        known = [p["name"] for p in mg.TOTEM_PERSONALITIES]
+        for (size, seed), res in self.floors.items():
+            for reg in self._regions(res.floor):
+                where = f"{size} seed {seed}, {reg.place}"
+                for card in self._cards(reg):
+                    self.assertEqual(bool(card.personality), card.rarity in self.MINDED, f"{where} {card.name}")
+                    if card.personality:
+                        self.assertIn(card.personality, known, where)
+                for z in reg.zones:
+                    self.assertEqual((z.legendary_card is not None, z.unique_card is not None),
+                                     (bool(z.legendary), bool(z.unique)), f"{where} {z.label}")
+                    for card, rarity in ((z.legendary_card, "Legendary"), (z.unique_card, "Unique")):
+                        if card is not None:
+                            self.assertEqual(card.rarity, rarity, where)
+                            self.assertIn(card.ability, mg.TOTEM_ABILITIES, where)
+
+    def test_they_are_in_the_write_up(self):
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            self.assertLess(md.index("## Floor Rules"), md.index("## Totem Synergies"))
+            self.assertLess(md.index("## Totem Synergies"), md.index("## Phase 1 — Zones"))
+            for b in mg.TOTEM_BONDS:
+                self.assertIn(f"| **{b['name']}** | {b['two']} | {b['three']} | With {b['with']}: "
+                              f"{b['paired']} |", md)
+            for reg in self._regions(fl):
+                self.assertIn(f"### Bonds in {reg.place}", md, where)
+                for card in self._cards(reg):
+                    line = next(ln for ln in md.split("\n")
+                                if f"Totem: summon {card.duration}. {card.ability} Bond: {card.bond}." in ln
+                                and (card.rarity in self.MINDED) == ("Personality:" in ln))
+                    if card.personality:
+                        plays = next(p["plays"] for p in mg.TOTEM_PERSONALITIES if p["name"] == card.personality)
+                        self.assertIn(f"Personality: {card.personality}: {plays}", md, where)
+                        self.assertIn(f"- **{card.personality}:** {plays}", md, where)
+                    self.assertIn(f"{mg.creature_name(card.name)} ({card.rarity})", md, where)
+
+    def test_dealt_on_their_own_and_kept(self):
+        res = mg.generate(8, "medium", 4242)
+        data = json.loads(json.dumps(mg.floor_file_data(res)))
+        regions = (data["data"], data["data"]["phase2"]["region"], data["data"]["no_key"]["region"])
+        for reg in regions:
+            for z in reg["zones"]:
+                del z["legendary_card"], z["unique_card"]
+                for card in z["creatures"]:
+                    del card["bond"], card["personality"]
+        back = mg.render_floor_data(data)
+        self.assertEqual((back.markdown, back.svgs), (res.markdown, res.svgs))
+        # A region has the same cards however the squad reaches it.
+        other = mg.generate(8, "medium", 4242, phase3="2", images=False).floor
+        self.assertEqual(mg._to_data(other.phase2.region.zones), mg._to_data(res.floor.phase2.region.zones))
+        # The DM's own bond and personality are kept and written out.
+        fl = res.floor
+        zi = next(i for i, z in enumerate(fl.zones) if z.unique)
+        mg.edit_set(fl, ["zones", zi, "unique_card", "personality"], "Homesick")
+        mg.edit_set(fl, ["zones", zi, "unique_card", "bond"], "Tide")
+        md = mg.redraw_floor(res).markdown
+        self.assertIn("Bond: Tide. Personality: Homesick.", md)
+        self.assertIn("- **Homesick**", md)
+        self.assertIn(f"- **Tide:** {mg.creature_name(fl.zones[zi].unique)} (Unique)", md)
 
 
 class Floor8SafeRoomsTest(unittest.TestCase):

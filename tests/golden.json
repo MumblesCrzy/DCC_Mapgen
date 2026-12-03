@@ -206,25 +206,25 @@
   "floor8_large_seed4242": {
     "map_count": 3,
     "maps": "57689d16d265842b9b80c9651666a7d7b006c3a664ea860ca461f9ecb0e61edf",
-    "markdown": "77bce91cd1b32ad1e46f503c29333554585297a1664c82b599815283158b2435",
+    "markdown": "531e3dc15b68227e8808546011943754fb3d16996a44ff0e56d3ea8fd04cf513",
     "seed": 4242
   },
   "floor8_medium_seed11_region=East Asia": {
     "map_count": 3,
     "maps": "a7cd8245af74ba7beefc9dc2786a4f1b0775bd58472a00685807cb3eb49a20fa",
-    "markdown": "84129b85371c3e92b7bd1b7d55a27b7e1537c10a1717ca4407dbf580acfda92e",
+    "markdown": "55b3fbb973ffed987561aba8a8a6b7b4a21d862ef8ab961eb3e8aa053c91341b",
     "seed": 11
   },
   "floor8_medium_seed4242": {
     "map_count": 3,
     "maps": "34d3151e0af9b560ea0409d821a40fe98e8677bec9092ff136069f824ad5b559",
-    "markdown": "26a5e4d9136b9401f829895df9753fcde324c878035d61815695f6ef50b131c4",
+    "markdown": "f6872e149661734778aa5229679dd93422a0bd14e1d4d00ae2e8cc1d485cd9a9",
     "seed": 4242
   },
   "floor8_small_seed4242": {
     "map_count": 3,
     "maps": "479920fb1b0cd130d53e3d2cdb2ef5e6db6a5038338043797783170fc6a49f73",
-    "markdown": "2bb6b5a5b982079079945fac1602af8dca5d7c288c9059def59425f13fad8967",
+    "markdown": "e747c398e616e35170f7ffd41bf5f8faa3fa068a6f2f409c77469f83c9a185e4",
     "seed": 4242
   },
   "floor9_large_seed11_warlords=generated_wildcard=True": {

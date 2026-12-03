@@ -2693,9 +2693,16 @@ def floor_bestiary(fl) -> List[MobBuild]:
         """A Floor 8 zone's creatures, then its Legendary and the region's
         Unique if they are here: each on a boss tier's points and dice, and
         never poorly built."""
+        builds, ranks = FLOOR8_CFG["card_builds"], list(CARD_RARITIES)
         for card in z.creatures:
-            out.append(build_mob(creature_name(card.name), _middle(z.level_range), where=where,
-                                 band=tuple(z.level_range), description=card.name))
+            points, hits = builds.get(card.rarity, (None, ""))
+            well = (card.rarity in ranks
+                    and ranks.index(card.rarity) >= ranks.index(FLOOR8_CFG["well_built_from"]))
+            b = build_mob(creature_name(card.name), _middle(z.level_range), where=where,
+                          band=tuple(z.level_range), description=card.name,
+                          per_level=points, hit_tier=hits, well_built=well)
+            b.title = card.rarity if card.rarity in builds else ""
+            out.append(b)
         for rarity, text, level in (("Legendary", z.legendary, z.legendary_level),
                                     ("Unique", z.unique, z.unique_level)):
             if text and level:
@@ -2766,11 +2773,21 @@ def bestiary_section(fl) -> List[str]:
          f"usually decides it.", "",
          "| Mob | Where | Level | Build | STR | DEX | CON | INT | CHA | HP | MP | Melee | Even for |",
          "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    if isinstance(fl, Floor8):
+        cb, ct = FLOOR8_CFG["card_builds"], FLOOR8_CFG["card_tiers"]
+        o[-2:-2] = [
+            "On this floor a creature's points come from its card's rarity, not from being an "
+            "ordinary mob: " + ", ".join(f"{r} {cb[r][0]}" for r in CARD_RARITIES if r in cb)
+            + "".join(f", {r} {tp[ct[r]]}" for r in CARD_RARITIES if r in ct)
+            + f" a level. From {FLOOR8_CFG['well_built_from']} up none is poorly built. A summoned "
+              f"totem has its creature's stats.", ""]
     for b in beasts:
         lo, hi = b.band
         level = f"{b.level}" if lo == hi else f"{b.level} ({lo}–{hi})"
         kind = b.kind + (", poorly built" if b.poor else "")
-        if b.title:
+        if b.title and b.tier == "mob":
+            kind = f"{b.title}, {kind}"
+        elif b.title:
             kind = f"{b.title}, as a {b.tier} boss, {kind}"
         elif b.tier != "mob":
             kind = f"{b.tier} boss, {kind}"
@@ -7980,6 +7997,14 @@ FLOOR8_CFG = {
     "keymaster_level": 85,
     "unique_level": (90, 99),
     "legendary_levels": {3: (78, 90), 2: (66, 72)},     # a Legendary's, by its ring
+    # What a zone's creature is statted on in the Bestiary, by its card's rarity:
+    # its stat points a level (an ordinary mob elsewhere has 1, a crawler 3) and
+    # the COMBAT row it hits by. From Rare up none is poorly built.
+    "card_builds": {"Common": (2, "ordinary"), "Uncommon": (2, "elite"), "Rare": (3, "elite"),
+                    "Very Rare": (3, "borough"), "Mythic": (4, "city")},
+    "well_built_from": "Rare",
+    # Cards of this rarity and rarer have a personality.
+    "personality_from": "Mythic",
     # The boss tier a Legendary and a Unique are statted as in the Bestiary:
     # its points a level, and its dice and attacks a round. A Unique is a
     # demigod in the books, so it is statted as the strongest thing there is.
@@ -8042,6 +8067,8 @@ class TotemCard:
     rarity: str
     duration: str
     ability: str
+    bond: str = ""             # its mark: totems out together with the same bond, or paired ones, do more
+    personality: str = ""      # a Mythic or rarer totem's, by name; how it behaves once it is out
 
 
 @dataclass
@@ -8064,6 +8091,9 @@ class Zone8:
     key_km: Optional[int] = None
     unique: Optional[str] = None         # the region's local legend, in one outer zone
     unique_level: Optional[int] = None
+    # The cards its Legendary and the Unique flag into, dealt after the build.
+    legendary_card: Optional[TotemCard] = None
+    unique_card: Optional[TotemCard] = None
 
 
 @dataclass
@@ -8390,6 +8420,121 @@ def _zone_creatures8(rng, zones, tiers) -> dict:
     return decks
 
 
+def card_bond(name: str) -> str:
+    """A creature's bond: its own wherever it turns up, on any floor or seed, so
+    a squad that has met Kelpies once knows what they go with."""
+    names = [b["name"] for b in TOTEM_BONDS]
+    return random.Random(f"bond|{creature_name(name).casefold()}").choice(names)
+
+
+def _has_personality(rarity: str) -> bool:
+    return (rarity in CARD_RARITIES
+            and CARD_RARITIES.index(rarity) >= CARD_RARITIES.index(FLOOR8_CFG["personality_from"]))
+
+
+def _totem_traits8(fl, reg) -> None:
+    """Give a region's cards their bonds, its Mythic and rarer ones their
+    personalities, and its Legendaries and its Unique the cards they flag
+    into. A card keeps what it has.
+
+    Dealt on a stream of their own, by the region's place, so nothing else on
+    the floor moved and a region's cards are the same whenever it is dealt."""
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|traits|{reg.place}")
+    moods = Deck(rng, [p["name"] for p in TOTEM_PERSONALITIES])
+    for z in reg.zones:
+        for card in z.creatures:
+            mood = moods.draw() if _has_personality(card.rarity) else ""
+            card.bond = card.bond or card_bond(card.name)
+            card.personality = card.personality or mood
+        for rarity, text, slot in (("Legendary", z.legendary, "legendary_card"),
+                                   ("Unique", z.unique, "unique_card")):
+            if not text:
+                continue
+            card = TotemCard(text, rarity, rng.choice(TOTEM_DURATIONS), rng.choice(TOTEM_ABILITIES),
+                             card_bond(text), moods.draw())
+            if getattr(z, slot, None) is None:
+                setattr(z, slot, card)
+
+
+def add_totem_traits(fl) -> None:
+    """Deal a Floor 8's bonds, personalities and Legendary and Unique cards, in
+    the squad's own region and each it goes to: a floor file from before cards
+    had them gets what a fresh build of its seed would."""
+    if not getattr(fl, "zones", None):
+        return
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    for reg in (fl, getattr(ph, "region", None), getattr(nk, "region", None)):
+        if reg is not None:
+            _totem_traits8(fl, reg)
+
+
+def _personality_text(name: str) -> str:
+    """ "Proud: won't ..." -- or just the name, if it is the DM's own."""
+    found = next((p for p in TOTEM_PERSONALITIES if p["name"] == name), None)
+    return f"{name}: {found['plays']}" if found else name
+
+
+def _card_text8(card) -> str:
+    """ "Totem: summon 60 s. Taunt: ... Bond: Ember. Personality: Proud: ..." """
+    said = f"Totem: summon {card.duration}. {card.ability}"
+    if card.bond:
+        said += f" Bond: {card.bond}."
+    if card.personality:
+        text = _personality_text(card.personality)
+        said += f" Personality: {text}" + ("" if text.endswith(".") else ".")
+    return said
+
+
+def totem_synergy_section(fl) -> List[str]:
+    """What totems do together: the bonds and what each gives, the
+    personalities on this floor, and each region's creatures by bond."""
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    regions = [r for r in (fl, getattr(ph, "region", None), getattr(nk, "region", None)) if r is not None]
+
+    def cards(reg):
+        for z in reg.zones:
+            yield from z.creatures
+            for c in (getattr(z, "legendary_card", None), getattr(z, "unique_card", None)):
+                if c is not None:
+                    yield c
+    if not any(c.bond for reg in regions for c in cards(reg)):
+        return []
+    o = ["## Totem Synergies", "",
+         "Every totem card carries a bond, one of "
+         f"{len(TOTEM_BONDS)} marks printed in its corner, and a creature has the same bond wherever "
+         "it's caught. Bonds count over a squad's totems that are out at the same time, whoever "
+         "summoned them. A pairing works with one totem of each bond out. A rival squad's totems "
+         "have bonds too.", "",
+         "| Bond | Two out | Three or more out | Paired |",
+         "| --- | --- | --- | --- |"]
+    for b in TOTEM_BONDS:
+        o.append(f"| **{b['name']}** | {b['two']} | {b['three']} | With {b['with']}: {b['paired']} |")
+    moods = list(dict.fromkeys(c.personality for reg in regions for c in cards(reg) if c.personality))
+    if moods:
+        first = FLOOR8_CFG["personality_from"]
+        o += ["", "### Personalities", "",
+              f"A {first} or rarer totem has a mind of its own. Its personality is how it behaves "
+              f"once it's out, and the squad leader can't order it otherwise. These are on this "
+              f"floor:", ""]
+        known = [p["name"] for p in TOTEM_PERSONALITIES]
+        for name in sorted(moods, key=lambda m: (known.index(m) if m in known else len(known), m)):
+            o.append(f"- **{_personality_text(name).replace(':', ':**', 1)}" if name in known
+                     else f"- **{name}**")
+    for reg in regions:
+        o += ["", f"### Bonds in {reg.place}", ""]
+        by = {}
+        for c in cards(reg):
+            if c.bond:
+                by.setdefault(c.bond, {}).setdefault(creature_name(c.name), c.rarity)
+        order = [b["name"] for b in TOTEM_BONDS]
+        for bond in sorted(by, key=lambda b: (order.index(b) if b in order else len(order), b)):
+            o.append(f"- **{bond}:** " + ", ".join(
+                f"{n} ({r})" for n, r in sorted(by[bond].items(), key=lambda x: (CARD_RARITIES.index(x[1])
+                                                 if x[1] in CARD_RARITIES else 0, x[0]))))
+    o.append("")
+    return o
+
+
 # What a blocking squad holds: its six totems, caught by the end of Phase 2. A
 # squad that won its key holds rarer ones.
 DOOR_RARITIES = ("Common", "Uncommon", "Rare", "Very Rare", "Mythic")
@@ -8543,6 +8688,7 @@ def region8(fl, place: str) -> Region8:
     _zone_creatures8(rng, zones, fk["creatures"])
     reg = Region8(arch, place, rng.choice(STRUCTURES), coastal, fl.wedges, zones)
     reg.safe_rooms = _safe_rooms8(fl, reg)
+    _totem_traits8(fl, reg)
     return reg
 
 
@@ -8873,12 +9019,16 @@ def _zone_lines8(z: Zone8, wedges: int, city: str = "", safe=()) -> List[str]:
     o = [f"#### {city + ' ' if city else ''}{z.label} ({_wedge_dir(z.wedge, wedges)}) — {z.environment}{tagtxt}", ""]
     o.append(f"- **Creatures** (Level {z.level_range[0]}–{z.level_range[1]}):")
     for card in z.creatures:
-        o.append(f"  - **{card.rarity}:** {card.name}. Totem: summon {card.duration}. {card.ability}")
+        o.append(f"  - **{card.rarity}:** {card.name}. {_card_text8(card)}")
     if z.legendary:
         o.append(f"- **Legendary:** {z.legendary} (Level {z.legendary_level}). Flaggable at 5% like anything else, if you can get it there. Stats are in the Bestiary.")
+        if getattr(z, "legendary_card", None) is not None:
+            o.append(f"  - {_card_text8(z.legendary_card)}")
     if z.unique:
         o.append(f"- **Unique:** {z.unique} (Level {z.unique_level}). The region's own legend; "
                  f"there is only one of its card. Stats are in the Bestiary.")
+        if getattr(z, "unique_card", None) is not None:
+            o.append(f"  - {_card_text8(z.unique_card)}")
     for k, room, _ in safe:
         o.append(f"- **Safe room {k}:** {room.what}, {_safe_where8(room)}.")
     o.append(f"- **Ghost hazard:** {z.hazard}")
@@ -9058,6 +9208,7 @@ def render8(fl: Floor8) -> str:
              .replace("{dm_hi}", str(FLOOR8_CFG["deckmaster_levels"][-1])))
         o.append(f"- {r}")
     o.append("")
+    o.extend(totem_synergy_section(fl))
     o.append("## Phase 1 — Zones")
     o.append("")
     o.append("Wedge 1 is north; wedges run clockwise. Rings run outward from the starting structure.")
@@ -11405,6 +11556,7 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
             add_phase2(fl, phase2)
             add_no_key(fl, phase3)
             add_safe_rooms8(fl)
+            add_totem_traits(fl)
         if floor == 7:
             add_pursuer(fl)
 
@@ -11663,7 +11815,8 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
             add_race_home(fl)           # or before Phase 3,
             add_phase2(fl)              # or before Phase 2 had a region of its own,
             add_no_key(fl)              # a squad without a key had one to go to,
-            add_safe_rooms8(fl)         # or the floor said where its safe rooms are
+            add_safe_rooms8(fl)         # the floor said where its safe rooms are,
+            add_totem_traits(fl)        # or its cards had bonds and personalities
         if number == 7 and isinstance(getattr(fl, "hubs", None), list):
             add_pursuer(fl)             # or before Floor 7 had a pursuer
     boss_stairs = bool(data.get("boss_stairs", True))

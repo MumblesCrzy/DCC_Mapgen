@@ -613,6 +613,100 @@
    }
   }
  },
+ "TOTEM_BONDS": [
+  {
+   "name": "Ember",
+   "two": "Each Ember totem deals +10% damage.",
+   "three": "Their hits also burn for 3 s.",
+   "with": "Gale",
+   "paired": "a burn spreads to every enemy totem beside its target."
+  },
+  {
+   "name": "Gale",
+   "two": "Each Gale totem can't be snared in its first 5 s out.",
+   "three": "Each Gale totem stays out 15 s longer.",
+   "with": "Iron",
+   "paired": "an Iron totem moves at the Gale totem's speed."
+  },
+  {
+   "name": "Iron",
+   "two": "Each Iron totem takes 10% less damage.",
+   "three": "Once a fight, an Iron totem takes a hit meant for the squad leader.",
+   "with": "Thorn",
+   "paired": "whatever hits the Iron totem takes the Thorn totem's Melee bonus back."
+  },
+  {
+   "name": "Thorn",
+   "two": "Whatever hits a Thorn totem bleeds for 5 s.",
+   "three": "The bleeding stacks, once for each Thorn totem out.",
+   "with": "Veil",
+   "paired": "a bleeding enemy totem can't see the Veil totem."
+  },
+  {
+   "name": "Veil",
+   "two": "The first snare played on a Veil totem each fight fizzles.",
+   "three": "Veil totems arrive unseen, and stay so until they act.",
+   "with": "Hollow",
+   "paired": "the Hollow totem's first hit from hiding is a critical."
+  },
+  {
+   "name": "Hollow",
+   "two": "A Hollow totem that drops an enemy totem heals 10% of its health.",
+   "three": "When a Hollow totem drops, the next one summoned arrives with 20% more health.",
+   "with": "Ember",
+   "paired": "what the Hollow totem drops burns where it fell for 10 s."
+  }
+ ],
+ "TOTEM_PERSONALITIES": [
+  {
+   "name": "Proud",
+   "plays": "won't touch anything a lesser totem has already wounded; +10% damage against the rarest enemy totem out."
+  },
+  {
+   "name": "Bored",
+   "plays": "leaves 10 s early unless something out is rarer than it is."
+  },
+  {
+   "name": "Loyal",
+   "plays": "stays 15 s past its time while its summoner is under half health."
+  },
+  {
+   "name": "Spiteful",
+   "plays": "remembers who flagged it; the first time it's summoned each day, it takes one swing at its own squad's nearest totem."
+  },
+  {
+   "name": "Hungry",
+   "plays": "heals from whatever it drops; if nothing has dropped in 30 s, it picks its own target."
+  },
+  {
+   "name": "Vain",
+   "plays": "+10% damage with a crowd of ghosts watching, -10% with none."
+  },
+  {
+   "name": "Patient",
+   "plays": "does nothing for its first 5 s out, then its first hit is a critical."
+  },
+  {
+   "name": "Jealous",
+   "plays": "won't share the field with a totem of its own rarity or rarer; one of the two leaves, on a coin toss."
+  },
+  {
+   "name": "Talkative",
+   "plays": "narrates; it can't arrive unseen, and the other squad hears the plan."
+  },
+  {
+   "name": "Bargainer",
+   "plays": "names a price each time it's summoned (a potion, a card played, a promise); paid, +15% damage; refused, -15%."
+  },
+  {
+   "name": "Cowardly",
+   "plays": "unsummons itself at 20% health, so it's never dropped."
+  },
+  {
+   "name": "Wrathful",
+   "plays": "+5% damage each time it's hit, and it won't leave when its time is up while an enemy totem stands."
+  }
+ ],
  "SAFE_ROOMS8": {
   "1": [
    "a corner bar",
