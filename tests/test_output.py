@@ -4911,9 +4911,11 @@ class Floor8LegendStatsTest(unittest.TestCase):
 class Floor8TotemTest(unittest.TestCase):
     """Floor 8's totems are worth catching, and worth catching together. A
     zone's creature is statted by its card's rarity, on more points than an
-    ordinary mob and harder dice the rarer it is. Every card has a bond, the
-    creature's own wherever it is caught, and bonds out together do more. A
-    Mythic, Legendary or Unique card has a personality."""
+    ordinary mob and harder dice the rarer it is. Every card has a bond or two
+    out of eighteen, the creature's own wherever it is caught and given by what
+    the creature is; bonds out together do more, each pairs with another, and
+    each is strong against two. A Mythic, Legendary or Unique card has a
+    personality."""
 
     BUILD = {"Common": (2, 6, 1), "Uncommon": (2, 8, 1), "Rare": (3, 8, 1),
              "Very Rare": (3, 8, 2), "Mythic": (4, 10, 2)}       # points a level, die, attacks
@@ -4964,19 +4966,52 @@ class Floor8TotemTest(unittest.TestCase):
 
     def test_every_card_has_a_bond(self):
         bonds = [b["name"] for b in mg.TOTEM_BONDS]
-        self.assertEqual(len(bonds), 6)
-        # Each pairs with another, round in a ring.
-        self.assertEqual(sorted(b["with"] for b in mg.TOTEM_BONDS), sorted(bonds))
-        self.assertTrue(all(b["with"] != b["name"] for b in mg.TOTEM_BONDS))
-        seen = set()
+        self.assertEqual((len(bonds), len(set(bonds))), (18, 18))
+        # Each pairs with another, round in one ring of all eighteen.
+        nxt = {b["name"]: b["with"] for b in mg.TOTEM_BONDS}
+        ring, at = [], bonds[0]
+        while at not in ring:
+            ring.append(at)
+            at = nxt[at]
+        self.assertEqual(sorted(ring), sorted(bonds))
+        # Each is strong against two others, and two others are strong against it.
+        beaten = collections.Counter()
+        for b in mg.TOTEM_BONDS:
+            self.assertEqual(len(set(b["strong"])), 2, b["name"])
+            self.assertTrue(set(b["strong"]) <= set(bonds) - {b["name"]}, b["name"])
+            beaten.update(b["strong"])
+        self.assertEqual(dict(beaten), {b: 2 for b in bonds})
+        self.assertFalse([(a["name"], x) for a in mg.TOTEM_BONDS for x in a["strong"]
+                          if a["name"] in next(b for b in mg.TOTEM_BONDS if b["name"] == x)["strong"]],
+                         "two bonds each strong against the other")
+        # Every creature in the bank has its own bond or two, by what it is.
+        used = collections.Counter()
+        for fk in mg.FOLKLORE.values():
+            for tier in fk["creatures"].values():
+                for text in tier:
+                    mine = mg.CREATURE_BONDS.get(mg.creature_name(text))
+                    self.assertTrue(mine and 1 <= len(mine) <= 2 and len(set(mine)) == len(mine), text)
+                    self.assertTrue(set(mine) <= set(bonds), text)
+                    self.assertEqual(mg.card_bond(text), " + ".join(mine), text)
+                    used.update(mine)
+        self.assertEqual(set(used), set(bonds))
+        for who, want in (("Killer Whales", "Tide + Hollow"), ("Fire Salamanders", "Ember"),
+                          ("the Yeti", "Rime + Brawl"), ("Wolf Spiders", "Hive + Hollow"),
+                          ("a Thunderbird", "Spark + Gale")):
+            self.assertEqual(mg.card_bond(who), want)
+        self.assertEqual(mg.card_bond("Kelpies (water horses)"), mg.card_bond("kelpies"))
+        # One the bank doesn't know still gets a bond, the same each time.
+        self.assertIn(mg.card_bond("Table Lamps"), bonds)
+        self.assertEqual(mg.card_bond("Table Lamps"), mg.card_bond("table lamps (very bright)"))
+        self.assertEqual(mg.card_bonds("Tide + Veil"), ["Tide", "Veil"])
+        self.assertEqual(mg.card_bonds("Tide, Veil"), ["Tide", "Veil"])
+        two = 0
         for (size, seed), res in self.floors.items():
             for reg in self._regions(res.floor):
                 for card in self._cards(reg):
-                    self.assertIn(card.bond, bonds, f"{size} seed {seed}")
                     self.assertEqual(card.bond, mg.card_bond(card.name), card.name)
-                    seen.add(card.bond)
-        self.assertEqual(seen, set(bonds))
-        self.assertEqual(mg.card_bond("Kelpies (water horses)"), mg.card_bond("kelpies"))
+                    two += len(mg.card_bonds(card)) == 2
+        self.assertTrue(two)
 
     def test_a_high_card_has_a_personality(self):
         known = [p["name"] for p in mg.TOTEM_PERSONALITIES]
@@ -5001,19 +5036,27 @@ class Floor8TotemTest(unittest.TestCase):
             self.assertLess(md.index("## Floor Rules"), md.index("## Totem Synergies"))
             self.assertLess(md.index("## Totem Synergies"), md.index("## Phase 1 — Zones"))
             for b in mg.TOTEM_BONDS:
-                self.assertIn(f"| **{b['name']}** | {b['two']} | {b['three']} | With {b['with']}: "
-                              f"{b['paired']} |", md)
+                self.assertIn(f"| **{b['name']}** | {b['of']} | {b['two']} | {b['three']} | With {b['with']}: "
+                              f"{b['paired']} | {b['strong'][0]} and {b['strong'][1]} |", md)
+            self.assertIn("deals 25% more damage to a totem or creature of a bond its own is strong against", md)
             for reg in self._regions(fl):
                 self.assertIn(f"### Bonds in {reg.place}", md, where)
                 for card in self._cards(reg):
                     line = next(ln for ln in md.split("\n")
-                                if f"Totem: summon {card.duration}. {card.ability} Bond: {card.bond}." in ln
+                                if f"Totem: summon {card.duration}. {card.ability} "
+                                   f"{'Bonds' if '+' in card.bond else 'Bond'}: {card.bond}." in ln
                                 and (card.rarity in self.MINDED) == ("Personality:" in ln))
                     if card.personality:
                         plays = next(p["plays"] for p in mg.TOTEM_PERSONALITIES if p["name"] == card.personality)
                         self.assertIn(f"Personality: {card.personality}: {plays}", md, where)
                         self.assertIn(f"- **{card.personality}:** {plays}", md, where)
-                    self.assertIn(f"{mg.creature_name(card.name)} ({card.rarity})", md, where)
+                    mine = mg.card_bonds(card)
+                    for bond in mine:
+                        also = [b for b in mine if b != bond]
+                        row = next(ln for ln in md[md.index(f"### Bonds in {reg.place}"):].split("\n")
+                                   if ln.startswith(f"- **{bond}:** "))
+                        self.assertIn(f"{mg.creature_name(card.name)} ({card.rarity}"
+                                      + (f", also {also[0]})" if also else ")"), row, where)
 
     def test_dealt_on_their_own_and_kept(self):
         res = mg.generate(8, "medium", 4242)
@@ -5033,11 +5076,11 @@ class Floor8TotemTest(unittest.TestCase):
         fl = res.floor
         zi = next(i for i, z in enumerate(fl.zones) if z.unique)
         mg.edit_set(fl, ["zones", zi, "unique_card", "personality"], "Homesick")
-        mg.edit_set(fl, ["zones", zi, "unique_card", "bond"], "Tide")
+        mg.edit_set(fl, ["zones", zi, "unique_card", "bond"], "Moon, Rime")
         md = mg.redraw_floor(res).markdown
-        self.assertIn("Bond: Tide. Personality: Homesick.", md)
+        self.assertIn("Bonds: Moon + Rime. Personality: Homesick.", md)
         self.assertIn("- **Homesick**", md)
-        self.assertIn(f"- **Tide:** {mg.creature_name(fl.zones[zi].unique)} (Unique)", md)
+        self.assertIn(f"- **Moon:** {mg.creature_name(fl.zones[zi].unique)} (Unique, also Rime)", md)
 
 
 class Floor8SafeRoomsTest(unittest.TestCase):

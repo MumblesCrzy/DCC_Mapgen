@@ -1558,6 +1558,9 @@ def _sign_index():
     return owners, phrase_re
 
 
+_BOND_TAIL = re.compile(r" Bonds?: [^.]*[.]")
+
+
 def threat_suggestions(text: str, top: int = 3) -> List[ThreatSign]:
     """The threats a floor's own text points to, strongest first.
 
@@ -1576,7 +1579,9 @@ def threat_suggestions(text: str, top: int = 3) -> List[ThreatSign]:
         if line.startswith("## "):
             # The layout says where each place is, not what is there: a river
             # crossing six cells is one river, told of in the cells' own sections.
-            in_layout = line.strip() == "## Layout"
+            # Nor do Floor 8's totem bonds: Tide and Ember are marks on a card,
+            # told of once for every creature that carries them.
+            in_layout = line.strip() in ("## Layout", "## Totem Synergies")
         # A mayor is who runs a town, not what the floor throws at a party: one
         # who once turned back a flood is no sign of deep water.
         in_mayor = line.startswith("- **Mayor:**") or (in_mayor and line.startswith("  "))
@@ -1588,6 +1593,7 @@ def threat_suggestions(text: str, top: int = 3) -> List[ThreatSign]:
         in_puzzle = "A puzzle gate:" in line or (in_puzzle and line.startswith("    "))
         if in_code or in_layout or in_mayor or gear or in_puzzle or not line.strip():
             continue
+        line = _BOND_TAIL.sub("", line)             # a card's bonds, on its creature's line
         found = {}                                  # threat -> its matches on this line
         matches = [m for m in _WORD.finditer(line) if m.group(0).lower() in owners]
         if phrase_re is not None:
@@ -8003,6 +8009,9 @@ FLOOR8_CFG = {
     "card_builds": {"Common": (2, "ordinary"), "Uncommon": (2, "elite"), "Rare": (3, "elite"),
                     "Very Rare": (3, "borough"), "Mythic": (4, "city")},
     "well_built_from": "Rare",
+    # A totem deals this much more damage, in percent, to one of a bond its own
+    # bond is strong against.
+    "strong_bonus": 25,
     # Cards of this rarity and rarer have a personality.
     "personality_from": "Mythic",
     # The boss tier a Legendary and a Unique are statted as in the Bestiary:
@@ -8067,7 +8076,7 @@ class TotemCard:
     rarity: str
     duration: str
     ability: str
-    bond: str = ""             # its mark: totems out together with the same bond, or paired ones, do more
+    bond: str = ""             # its bond, or its two ("Tide + Veil"): totems out together with the same, or paired ones, do more
     personality: str = ""      # a Mythic or rarer totem's, by name; how it behaves once it is out
 
 
@@ -8421,10 +8430,22 @@ def _zone_creatures8(rng, zones, tiers) -> dict:
 
 
 def card_bond(name: str) -> str:
-    """A creature's bond: its own wherever it turns up, on any floor or seed, so
-    a squad that has met Kelpies once knows what they go with."""
+    """A creature's bond, or its two as "Tide + Veil": its own wherever it turns
+    up, on any floor or seed, so a squad that has met Kelpies once knows what
+    they go with. From the bank, by what the creature is; one the bank doesn't
+    know gets a bond by its name."""
+    who = creature_name(name).casefold()
+    known = next((b for n, b in CREATURE_BONDS.items() if n.casefold() == who), None)
+    if known:
+        return " + ".join(known)
     names = [b["name"] for b in TOTEM_BONDS]
-    return random.Random(f"bond|{creature_name(name).casefold()}").choice(names)
+    return random.Random(f"bond|{who}").choice(names)
+
+
+def card_bonds(card) -> List[str]:
+    """A card's bonds, one or two, from its text: "Tide + Veil" or "Tide, Veil"."""
+    text = card if isinstance(card, str) else (card.bond or "")
+    return [b.strip() for b in re.split(r"[+,/&]", text) if b.strip()]
 
 
 def _has_personality(rarity: str) -> bool:
@@ -8477,8 +8498,9 @@ def _personality_text(name: str) -> str:
 def _card_text8(card) -> str:
     """ "Totem: summon 60 s. Taunt: ... Bond: Ember. Personality: Proud: ..." """
     said = f"Totem: summon {card.duration}. {card.ability}"
-    if card.bond:
-        said += f" Bond: {card.bond}."
+    bonds = card_bonds(card)
+    if bonds:
+        said += f" {'Bonds' if len(bonds) > 1 else 'Bond'}: {' + '.join(bonds)}."
     if card.personality:
         text = _personality_text(card.personality)
         said += f" Personality: {text}" + ("" if text.endswith(".") else ".")
@@ -8500,15 +8522,21 @@ def totem_synergy_section(fl) -> List[str]:
     if not any(c.bond for reg in regions for c in cards(reg)):
         return []
     o = ["## Totem Synergies", "",
-         "Every totem card carries a bond, one of "
-         f"{len(TOTEM_BONDS)} marks printed in its corner, and a creature has the same bond wherever "
-         "it's caught. Bonds count over a squad's totems that are out at the same time, whoever "
-         "summoned them. A pairing works with one totem of each bond out. A rival squad's totems "
-         "have bonds too.", "",
-         "| Bond | Two out | Three or more out | Paired |",
-         "| --- | --- | --- | --- |"]
+         "Every totem card carries a bond, or two, out of "
+         f"{len(TOTEM_BONDS)} marks printed in its corner, and a creature has the same wherever "
+         "it's caught. A totem with two bonds counts for both.", "",
+         "- **Together:** bonds count over a squad's totems that are out at the same time, whoever "
+         "summoned them. Two of a bond out, or three, and each of them gets what the table says.",
+         "- **Paired:** one totem of each bond out. A totem with both bonds doesn't pair with itself.",
+         f"- **Strong against:** a totem deals {FLOOR8_CFG['strong_bonus']}% more damage to a totem or "
+         f"creature of a bond its own is strong against. With two bonds it's strong against all four; "
+         f"a target with two is hit harder once, not twice.",
+         "- A rival squad's totems have bonds too: the lists under the table give every creature's.", "",
+         "| Bond | Of | Two out | Three or more out | Paired | Strong against |",
+         "| --- | --- | --- | --- | --- | --- |"]
     for b in TOTEM_BONDS:
-        o.append(f"| **{b['name']}** | {b['two']} | {b['three']} | With {b['with']}: {b['paired']} |")
+        o.append(f"| **{b['name']}** | {b['of']} | {b['two']} | {b['three']} | With {b['with']}: "
+                 f"{b['paired']} | {' and '.join(b['strong'])} |")
     moods = list(dict.fromkeys(c.personality for reg in regions for c in cards(reg) if c.personality))
     if moods:
         first = FLOOR8_CFG["personality_from"]
@@ -8524,13 +8552,17 @@ def totem_synergy_section(fl) -> List[str]:
         o += ["", f"### Bonds in {reg.place}", ""]
         by = {}
         for c in cards(reg):
-            if c.bond:
-                by.setdefault(c.bond, {}).setdefault(creature_name(c.name), c.rarity)
+            mine = card_bonds(c)
+            for bond in mine:
+                also = [b for b in mine if b != bond]
+                by.setdefault(bond, {}).setdefault(
+                    creature_name(c.name), c.rarity + (f", also {also[0]}" if also else ""))
         order = [b["name"] for b in TOTEM_BONDS]
         for bond in sorted(by, key=lambda b: (order.index(b) if b in order else len(order), b)):
             o.append(f"- **{bond}:** " + ", ".join(
-                f"{n} ({r})" for n, r in sorted(by[bond].items(), key=lambda x: (CARD_RARITIES.index(x[1])
-                                                 if x[1] in CARD_RARITIES else 0, x[0]))))
+                f"{n} ({r})" for n, r in sorted(by[bond].items(), key=lambda x: (
+                    CARD_RARITIES.index(x[1].split(",")[0]) if x[1].split(",")[0] in CARD_RARITIES else 0,
+                    x[0]))))
     o.append("")
     return o
 
