@@ -4888,12 +4888,12 @@ class Floor8RegionsTest(unittest.TestCase):
 
 class Floor8LegendStatsTest(unittest.TestCase):
     """Floor 8's Legendaries and Uniques are in the Bestiary with stats, in
-    every region: a Legendary on a county boss's points and dice, and a Unique,
-    a demigod in the books, on a floor boss's, the most there is; neither
-    poorly built."""
+    every region: a Legendary on a county boss's points, and a Unique, a
+    demigod in the books, on a floor boss's, the most there is; neither poorly
+    built. Each hits as a mob does, one attack a round of an elite's die, and
+    the floor's multiplier does the rest."""
 
     TIER = {"Legendary": "county", "Unique": "floor"}
-    ATTACKS = {"Legendary": 3, "Unique": 4}
 
     def test_every_legendary_and_unique_is_statted(self):
         for size in ("small", "medium", "large"):
@@ -4918,10 +4918,10 @@ class Floor8LegendStatsTest(unittest.TestCase):
                     self.assertEqual(b.tier, self.TIER[b.title], where)
                     self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points[b.tier] * b.level, where)
                     self.assertEqual(b.poor, "", where)
-                    self.assertTrue(b.is_boss and b.attacks == self.ATTACKS[b.title], where)
-                    self.assertEqual(b.dice[1], 12 if b.title == "Legendary" else 100, where)
+                    self.assertEqual((b.is_boss, b.attacks, b.dice), (False, 1, (1 + b.level // 5, 8)), where)
+                    self.assertEqual(b.hit[0], int((b.dice[0] * 8 + b.flat) * 5), where)
                     s = b.stats
-                    self.assertIn(f"| {b.name} | {b.where} | {b.level} | {b.title}, as a {b.tier} boss, "
+                    self.assertIn(f"| {b.name} | {b.where} | {b.level} | {b.title}, "
                                   f"{b.kind} | {s['STR']} | {s['DEX']} | {s['CON']} | {s['INT']} | "
                                   f"{s['CHA']} | {b.hp:,} |", res.markdown, where)
                 # The zones' own creatures are still mobs, two a zone.
@@ -4948,7 +4948,7 @@ class Floor8TotemTest(unittest.TestCase):
     personality."""
 
     BUILD = {"Common": (2, 6, 1), "Uncommon": (2, 8, 1), "Rare": (3, 8, 1),
-             "Very Rare": (3, 8, 2), "Mythic": (4, 10, 2)}       # points a level, die, attacks
+             "Very Rare": (3, 8, 1), "Mythic": (4, 8, 1)}        # points a level, die, attacks
     MINDED = ("Mythic", "Legendary", "Unique")
 
     @classmethod
@@ -4980,6 +4980,10 @@ class Floor8TotemTest(unittest.TestCase):
                               f"{b.kind}", res.markdown, where)
             self.assertIn("Common 2, Uncommon 2, Rare 3, Very Rare 3, Mythic 4, Legendary 5, Unique 9 a level.",
                           res.markdown)
+            self.assertIn("Every one hits as a mob does, one attack a round, a Legendary and a Unique included.",
+                          res.markdown)
+            # Nothing on the floor has more than one attack a round.
+            self.assertEqual({b.attacks for b in mg.floor_bestiary(fl)}, {1}, where)
             # An ordinary crawler is still read from the zones' own creatures.
             self.assertTrue(mg.party_levels(8, mg.floor_bestiary(fl))[2], where)
 

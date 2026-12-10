@@ -2727,9 +2727,10 @@ def floor_bestiary(fl) -> List[MobBuild]:
                                     ("Unique", z.unique, z.unique_level)):
             if text and level:
                 name = creature_name(text)
+                points, hits = builds[rarity]
                 b = build_mob(name[:1].upper() + name[1:], level, FLOOR8_CFG["card_tiers"][rarity],
                               where=where, description=text, default_kind="brute", sentence=True,
-                              well_built=True)
+                              well_built=True, per_level=points, hit_tier=hits)
                 b.title = rarity
                 out.append(b)
 
@@ -2796,13 +2797,13 @@ def bestiary_section(fl) -> List[str]:
          "| Mob | Where | Level | Build | STR | DEX | CON | INT | CHA | HP | MP | Melee | Even for |",
          "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     if isinstance(fl, Floor8):
-        cb, ct = FLOOR8_CFG["card_builds"], FLOOR8_CFG["card_tiers"]
+        cb = FLOOR8_CFG["card_builds"]
         o[-2:-2] = [
             "On this floor a creature's points come from its card's rarity, not from being an "
             "ordinary mob: " + ", ".join(f"{r} {cb[r][0]}" for r in CARD_RARITIES if r in cb)
-            + "".join(f", {r} {tp[ct[r]]}" for r in CARD_RARITIES if r in ct)
-            + f" a level. From {FLOOR8_CFG['well_built_from']} up none is poorly built. A summoned "
-              f"totem has its creature's stats.", ""]
+            + f" a level. From {FLOOR8_CFG['well_built_from']} up none is poorly built. Every one "
+              f"hits as a mob does, one attack a round, a Legendary and a Unique included. A "
+              f"summoned totem has its creature's stats.", ""]
     for b in beasts:
         lo, hi = b.band
         level = f"{b.level}" if lo == hi else f"{b.level} ({lo}–{hi})"
@@ -2810,7 +2811,7 @@ def bestiary_section(fl) -> List[str]:
         if b.title and b.tier == "mob":
             kind = f"{b.title}, {kind}"
         elif b.title:
-            kind = f"{b.title}, as a {b.tier} boss, {kind}"
+            kind = f"{b.title}, {kind}"
         elif b.tier != "mob":
             kind = f"{b.tier} boss, {kind}"
         s = b.stats
@@ -8031,20 +8032,24 @@ FLOOR8_CFG = {
     "keymaster_level": 85,
     "unique_level": (90, 99),
     "legendary_levels": {3: (78, 90), 2: (66, 72)},     # a Legendary's, by its ring
-    # What a zone's creature is statted on in the Bestiary, by its card's rarity:
-    # its stat points a level (an ordinary mob elsewhere has 1, a crawler 3) and
-    # the COMBAT row it hits by. From Rare up none is poorly built.
+    # What a creature is statted on in the Bestiary, by its card's rarity: its
+    # stat points a level (an ordinary mob elsewhere has 1, a crawler 3) and the
+    # COMBAT row it hits by. Every one hits as a mob does, one attack a round of
+    # an ordinary mob's die or an elite's, and the floor's multiplier does the
+    # rest: a rarer creature is stronger by its points. From Rare up none is
+    # poorly built.
     "card_builds": {"Common": (2, "ordinary"), "Uncommon": (2, "elite"), "Rare": (3, "elite"),
-                    "Very Rare": (3, "borough"), "Mythic": (4, "city")},
+                    "Very Rare": (3, "elite"), "Mythic": (4, "elite"),
+                    "Legendary": (5, "elite"), "Unique": (9, "elite")},
     "well_built_from": "Rare",
     # A totem deals this much more damage, in percent, to one of a bond its own
     # bond is strong against.
     "strong_bonus": 25,
     # Cards of this rarity and rarer have a personality.
     "personality_from": "Mythic",
-    # The boss tier a Legendary and a Unique are statted as in the Bestiary:
-    # its points a level, and its dice and attacks a round. A Unique is a
-    # demigod in the books, so it is statted as the strongest thing there is.
+    # The boss tier a Legendary and a Unique count as in the Bestiary, which
+    # puts them in its table of bosses against a party. A Unique is a demigod in
+    # the books, so it has the points of the strongest thing there is.
     "card_tiers": {"Legendary": "county", "Unique": "floor"},
     "key_km": (10, 15),
     "key_hours": 48,
