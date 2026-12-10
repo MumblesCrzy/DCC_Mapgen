@@ -5458,6 +5458,10 @@
  },
  "COMBAT": {
   "note": "House rules from Floor 6, Day 10. Every division rounds down.",
+  "floor_mult": {
+   "base": 1,
+   "per_floor": 0.5
+  },
   "mult": [
    [
     5,

@@ -3684,14 +3684,16 @@ class BestiaryTest(unittest.TestCase):
     # caster and STR for the rest, with two attacks a round from borough, three
     # from county and four from continent. A
     # crawler's CON is 4 plus a fifth of their points (spread evenly) or half of
-    # them (a veteran's build).
+    # them (a veteran's build). Every hit is then multiplied by half the
+    # floor's number, plus one, and rounded down.
 
     MOB_DICE = {"ordinary": (6, 1), "elite": (8, 1)}
     BOSS_DICE = {"neighborhood": (6, 1), "borough": (8, 2), "city": (10, 2), "county": (12, 3),
                  "state": (20, 3), "country": (100, 3), "continent": (100, 4), "floor": (100, 4)}
 
     def _numbers(self, b):
-        """(dice, sides, attacks, biggest hit, what is behind it), by the rules above."""
+        """(dice, sides, attacks, biggest hit before the floor's multiplier,
+        what is behind it), by the rules above."""
         tier = b.hit_tier or {"top": "county", "province": "county"}.get(b.tier, b.tier)
         if tier in self.BOSS_DICE:
             die, attacks = self.BOSS_DICE[tier]
@@ -3706,11 +3708,30 @@ class BestiaryTest(unittest.TestCase):
         return n, die, attacks, n * die + stat // 3, behind
 
     def _hit(self, b):
-        return self._numbers(b)[3:5]
+        hit, behind = self._numbers(b)[3:5]
+        return int(hit * b.mult), behind
 
     def _round(self, b):
         n, die, attacks, hit, _ = self._numbers(b)
-        return hit * attacks
+        return int(hit * b.mult) * attacks
+
+    def test_every_hit_is_multiplied_by_half_the_floor_plus_one(self):
+        want = {1: 1.5, 2: 2, 3: 2.5, 4: 3, 5: 3.5, 6: 4, 7: 4.5, 8: 5, 9: 5.5, 10: 6, 11: 6.5}
+        self.assertEqual({f: mg.floor_mult(f) for f in mg.FLOORS}, want)
+        for f, res in self.res.items():
+            beasts = mg.floor_bestiary(res.floor)
+            self.assertTrue(all(b.mult == f / 2 + 1 for b in beasts), f"floor {f}")
+            for b in beasts[:20]:
+                n, die = b.dice
+                self.assertEqual(b.hit[0], int((n * die + b.flat) * (f / 2 + 1)), f"floor {f} {b.name}")
+                self.assertEqual(b.hit_avg, (n * (die + 1) / 2 + b.flat) * (f / 2 + 1), f"floor {f} {b.name}")
+            if beasts:
+                self.assertIn(f"On this floor every hit is then multiplied by ×{f / 2 + 1:g}: half the "
+                              f"floor's number, plus one.", res.markdown, f"floor {f}")
+            self.assertIn("| Damage | ×1.5 | ×2 | ×2.5 | ×3 | ×3.5 | ×4 | ×4.5 | ×5 | ×5.5 | ×6 | ×6.5 |",
+                          res.markdown, f"floor {f}")
+        # A build made on its own, off any floor, hits as written.
+        self.assertEqual(mg.build_mob("Kelpies", 60).mult, 1.0)
 
     @staticmethod
     def _hp(level, half=False):
@@ -3785,11 +3806,12 @@ class BestiaryTest(unittest.TestCase):
                 cells = [c.strip() for c in row.strip("|").split("|")]
                 n, die, attacks, hit, behind = self._numbers(b)
                 self.assertEqual(cells[:3], [b.name, str(b.level), f"+{b.level // 5}"], cells[0])
-                self.assertEqual(cells[3], f"{n}d{die}+{hit - n * die}"
+                self.assertEqual(cells[3], f"({n}d{die}+{hit - n * die}) ×{f / 2 + 1:g}"
                                  + {"trick": " (trick)", "INT": " (INT)"}.get(behind, ""),
                                  cells[0])
+                avg = (n * (die + 1) / 2 + hit - n * die) * (f / 2 + 1) * attacks
+                hit = int(hit * (f / 2 + 1))
                 self.assertEqual((cells[4], cells[5]), (f"{hit:,}", str(attacks)), cells[0])
-                avg = (n * (die + 1) / 2 + hit - n * die) * attacks
                 for cell, lv in ((cells[6], ordinary), (cells[7], leader)):
                     self.assertEqual(int(cell), max(1, math.ceil(self._hp(lv) / avg)), cells[0])
                 for cell, half in ((cells[8], False), (cells[9], True)):
@@ -3809,9 +3831,12 @@ class BestiaryTest(unittest.TestCase):
 
     def test_the_shape_of_it(self):
         """An ordinary crawler lives through a full round of every ordinary mob on
-        their floor, even at the dice's most -- mobs gain a point a level to their
-        three and hit with one die -- and the Floor 11 boss, meant to be deadly,
-        drops an ordinary crawler there in one round."""
+        their floor, even at the dice's most and with the floor's multiplier --
+        mobs gain a point a level to their three and hit with one die -- and the
+        Floor 11 boss, meant to be deadly, drops an ordinary crawler there in one
+        round. Floor 8 is the exception: its creatures are statted by their
+        cards, and only its Commons are sure to leave an ordinary crawler
+        standing."""
         for f, res in self.res.items():
             beasts = mg.floor_bestiary(res.floor)
             mobs = [b for b in beasts if b.tier == "mob"]
@@ -3819,7 +3844,11 @@ class BestiaryTest(unittest.TestCase):
                 continue
             ordinary = mg.party_levels(f, beasts)[0]
             for b in mobs:
+                if f == 8 and b.title != "Common":
+                    continue
                 self.assertLess(self._round(b), self._hp(ordinary), f"floor {f}: {b.name}")
+            if f == 8:
+                self.assertTrue(any(self._round(b) >= self._hp(ordinary) for b in mobs))
         eleven = mg.floor_bestiary(self.res[11].floor)
         boss = next(b for b in eleven if b.tier != "mob")
         self.assertGreaterEqual(boss.round_max, self._hp(mg.party_levels(11, eleven)[0]))
@@ -3919,7 +3948,8 @@ class CombatTest(unittest.TestCase):
             sec = md[md.index("## Combat"):]
             for line in ("| 0–4 | ×1 |", "| 15 | ×4 |", "| 20 and up | ×12 |",
                          "| elite | d8 | 1 |", "| city | d10 | 2 |", "| country | d100 | 3 |",
-                         "hits for 7d8+10, 41.5 on average and 66 at most.",
+                         "hits for 7d8+10, 41.5 on average and 66 at most, before the floor's multiplier.",
+                         "A mob that rolls 20 on the Eighth Floor does 100.",
                          "averages 29.5.", "a hit 60% of the time."):
                 self.assertIn(line, sec, f"floor {f}: {line}")
             self.assertNotIn("## Combat", mg.floor_body(md), f"floor {f}")

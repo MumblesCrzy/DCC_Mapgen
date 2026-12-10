@@ -2225,6 +2225,18 @@ def combat_mult(level: int) -> int:
     return m
 
 
+def floor_mult(floor: int) -> float:
+    """What every mob's and boss's damage is multiplied by on a floor: half the
+    floor's number, plus one. x1.5 on the First Floor, x5 on the Eighth."""
+    fm = COMBAT["floor_mult"]
+    return fm["base"] + fm["per_floor"] * max(0, floor)
+
+
+def mult_text(m: float) -> str:
+    """ "×5", "×1.5" """
+    return f"×{m:g}"
+
+
 def dice_avg(n: int, sides: int) -> float:
     return n * (sides + 1) / 2
 
@@ -2401,6 +2413,7 @@ class MobBuild:
     poor: str = ""             # how it is badly built, if it is
     hit_tier: str = ""         # the COMBAT tier it hits as, if not its own tier's
     title: str = ""            # what it is called instead of its tier's boss: a Floor 8 "Legendary"
+    mult: float = 1.0          # its floor's multiplier on every hit (floor_mult)
 
     @property
     def hp(self) -> int:
@@ -2462,14 +2475,15 @@ class MobBuild:
 
     @property
     def hit(self) -> Tuple[int, str]:
-        """Its biggest single hit, every die at its most, and what is behind it."""
+        """Its biggest single hit, every die at its most, times its floor's
+        multiplier and rounded down, and what is behind it."""
         n, die = self.dice
-        return n * die + self.flat, self.behind
+        return int((n * die + self.flat) * self.mult), self.behind
 
     @property
     def hit_avg(self) -> float:
         n, die = self.dice
-        return dice_avg(n, die) + self.flat
+        return (dice_avg(n, die) + self.flat) * self.mult
 
     @property
     def round_max(self) -> int:
@@ -2753,6 +2767,8 @@ def floor_bestiary(fl) -> List[MobBuild]:
         mob(fl.janitor, (fl.janitor_level, fl.janitor_level), "the janitors")
     if getattr(fl, "boss", None) and isinstance(fl.boss, Boss):    # floor 11
         boss(fl.boss, "the arena")
+    for b in out:                   # everything on a floor hits by the floor's multiplier
+        b.mult = floor_mult(fl.number)
     return out
 
 
@@ -2865,10 +2881,13 @@ def _going_to_die(beasts: List[MobBuild], floor: int) -> List[str]:
         said.append(f"A boss's hit is one die, and one more every {c['levels_per_die']} levels, "
                     f"of its tier's die ({dice(c['boss_dice'])}), plus a third of its STR, or of "
                     f"its INT if it is a caster.")
+    said.append(f"On this floor every hit is then multiplied by {mult_text(floor_mult(floor))}: "
+                f"half the floor's number, plus one.")
     said.append(f"Each hits on a d20 plus a fifth of its level, against {c['to_hit']['base']} "
                 f"plus the crawler's armor. The rules are under Combat, near the end.")
     o = ["", "### You're going to die", "", " ".join(said), "",
-         f"Below, for each: its dice and its attacks a round; how many rounds of average hits "
+         f"Below, for each: its dice, its biggest hit after the multiplier, and its attacks a "
+         f"round; how many rounds of average hits "
          f"drop an ordinary crawler on this floor (level {ordinary}, {crawler_hp(ordinary):,} HP "
          f"with their points spread evenly) and one on the leaderboard (level {leader}, "
          f"{crawler_hp(leader):,} HP); and the level below which one round of its hardest "
@@ -2898,7 +2917,8 @@ def _going_to_die(beasts: List[MobBuild], floor: int) -> List[str]:
     for b in sorted(beasts, key=lambda b: -b.round_max):
         n, die = b.dice
         trick = {"trick": " (trick)", "INT": " (INT)"}.get(b.behind, "")
-        o.append(f"| {b.name} | {b.level} | +{b.to_hit} | {n}d{die}+{b.flat}{trick} | {b.hit[0]:,} "
+        times = f" {mult_text(b.mult)}" if b.mult != 1 else ""
+        o.append(f"| {b.name} | {b.level} | +{b.to_hit} | ({n}d{die}+{b.flat}){times}{trick} | {b.hit[0]:,} "
                  f"| {b.attacks} | {b.rounds_to_drop(ordinary)} | {b.rounds_to_drop(leader)} "
                  f"| {below(b.round_max)} | {below(b.round_max, half=True)} |")
     return o
@@ -2960,13 +2980,21 @@ def combat_section() -> List[str]:
           "| Mob | Die | Attacks a round |", "|---|---:|---:|"]
     for t, (die, att) in c["tiers"].items():
         o.append(f"| {t} | d{die} | {att} |")
+    o += ["", "### The floor multiplier", "",
+          "Every mob's and boss's damage is multiplied by half the floor's number, plus one: the "
+          "whole hit, dice and stat both, rounded down. A mob that rolls 20 on the Eighth Floor "
+          f"does {int(20 * floor_mult(8))}. It's on what a mob or a boss does, not on a crawler "
+          "or a pet.", "",
+          "| Floor | " + " | ".join(str(f) for f in FLOORS) + " |",
+          "|---|" + "---:|" * len(FLOORS),
+          "| Damage | " + " | ".join(mult_text(floor_mult(f)) for f in FLOORS) + " |"]
     n, die = boss_dice(30, "borough")
     o += ["", "### Bosses", "",
           f"A boss's hit is one die, and one more every {c['levels_per_die']} levels, of its "
           f"tier's die, plus {third} of its main stat: INT for a caster, STR for the rest. A "
           f"level-30 borough boss with STR 30 hits for {n}d{die}+{30 // per}, "
           f"{boss_hit(30, 30, 'borough'):g} on average and {boss_max_hit(30, 30, 'borough')} at "
-          f"most. The die climbs with the boss tiers; a top boss of a huge Floor 1 or 2 rolls "
+          f"most, before the floor's multiplier. The die climbs with the boss tiers; a top boss of a huge Floor 1 or 2 rolls "
           f"its own tier's. It hits on a d20 plus a fifth of its level.", "",
           "| Tier | Die | Attacks a round |", "|---|---:|---:|"]
     for t, (die, att) in c["boss_dice"].items():

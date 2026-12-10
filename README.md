@@ -894,6 +894,11 @@ that does to a crawler:
   d12 county, d20 state and d100 country and up, with two attacks a round from borough,
   three from county and four from continent. The table gives the dice, the biggest
   hit, the attacks a round and the to-hit bonus, a fifth of the level.
+- **The floor's multiplier:** every mob's and boss's hit is then multiplied by half
+  the floor's number, plus one (×1.5 on Floor 1, ×5 on Floor 8, ×6.5 on Floor 11),
+  the whole hit, rounded down. The table shows it as `(9d6+10) ×5`, and the biggest
+  hit, the rounds and the cutoffs are all after it. It's `floor_mult` under `COMBAT`
+  in `data/common.json`.
 - **Rounds to drop** an ordinary crawler on the floor and a leaderboard one, at
   average rolls, with the crawler's points spread evenly.
 - **One round** is the level below which one round of its hardest hits drops a
@@ -905,8 +910,11 @@ that does to a crawler:
 
 Ordinary mobs gain a point a level to a crawler's three and hit with one die, so an
 ordinary crawler lives through a full round of their own floor's mobs even at the
-dice's most. Bosses are a different matter: Floor 11's floor boss, with four attacks
-a round of 27d100+180, drops an evenly spread ordinary crawler in one round.
+dice's most and with the floor's multiplier. Floor 8 is the exception: its creatures
+are statted by their cards, and from Rare up a round of one's hardest hits can drop
+an ordinary crawler. Bosses are a different matter: Floor 11's floor boss, with four
+attacks a round of (27d100+180) ×6.5, drops an evenly spread ordinary crawler in one
+round.
 
 Each build is seeded by the mob itself, so the same mob at the same level always
 has the same stats, and adding the Bestiary moved nothing else on any floor. The
@@ -933,6 +941,8 @@ The Bestiary's hits are worked out by them. In short:
   flat bonus, times one plus its percentage.
 - **Mobs** hit one die, and one more per five levels (d6 ordinary, d8 for elites,
   mayors and hunters), plus a third of STR or INT, at d20 + level ÷ 5 to hit.
+- **The floor multiplier:** every mob's and boss's damage is times half the floor's
+  number, plus one. Not a crawler's or a pet's.
 - **Bosses** hit one die, and one more per five levels, of their tier's die, plus a
   third of their main stat (INT for a caster, STR for the rest): d6 neighborhood, d8 borough, d10 city, d12 county, d20 state, d100 country,
   continent and floor. The attacks a round past city are this project's extension of
@@ -1302,8 +1312,11 @@ city bosses. It checks:
   hit, attacks and to-hit, the rounds that drop an ordinary and a leaderboard
   crawler, and the level that lives through a round, and the floor's cutoff comes
   from its ordinary mobs, not its bosses;
+- every hit is multiplied by half the floor's number, plus one, the multipliers
+  written into the test, and a build made off any floor hits as written;
 - an ordinary crawler lives through a round of every ordinary mob on their floor,
-  and the Floor 11 boss drops an ordinary crawler there in one round.
+  Floor 8's rarer creatures aside, and the Floor 11 boss drops an ordinary crawler
+  there in one round.
 
 Combat has its own group, with the house rules written into the test as formulas:
 - the milestone multiplier at every step, 1 to 25;
