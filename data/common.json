@@ -5462,6 +5462,28 @@
    "base": 1,
    "per_floor": 0.5
   },
+  "xp": {
+   "mob_base": 100,
+   "level_per": 1000,
+   "tier_per": 10,
+   "tiers": {
+    "ordinary": 1,
+    "neighborhood": 2,
+    "elite": 3,
+    "borough": 3,
+    "city": 4,
+    "county": 5,
+    "state": 6,
+    "country": 7,
+    "continent": 8,
+    "floor": 8
+   },
+   "curve": {
+    "per": 25000,
+    "growth": 1.02,
+    "cap": 250
+   }
+  },
   "mult": [
    [
     5,

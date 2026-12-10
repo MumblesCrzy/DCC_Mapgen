@@ -943,6 +943,13 @@ The Bestiary's hits are worked out by them. In short:
   mayors and hunters), plus a third of STR or INT, at d20 + level ÷ 5 to hit.
 - **The floor multiplier:** every mob's and boss's damage is times half the floor's
   number, plus one. Not a crawler's or a pet's.
+- **Experience:** a mob or a boss is worth 100 ^ ((1 + level ÷ 1,000) × (1 + tier ÷ 10)),
+  rounded down, where the tier is its rung on a ladder: 1 ordinary mobs, 2 neighborhood
+  bosses, 3 elites, mayors, hunters and borough bosses, 4 city, 5 county, 6 state,
+  7 country, 8 floor (and continent). The Bestiary has an **XP** column. A crawler's
+  level is min(250, floor(ln(XP ÷ 25,000 + 1) ÷ ln 1.02) + 1): 500 XP for Level 2, and
+  2% more for each level after. On Floor 8 a creature's rung goes by its card's rarity
+  (`card_xp`). All of it is `xp` under `COMBAT` in `data/common.json`.
 - **Bosses** hit one die, and one more per five levels, of their tier's die, plus a
   third of their main stat (INT for a caster, STR for the rest): d6 neighborhood, d8 borough, d10 city, d12 county, d20 state, d100 country,
   continent and floor. The attacks a round past city are this project's extension of
@@ -1318,7 +1325,9 @@ city bosses. It checks:
   Floor 8's rarer creatures aside, and the Floor 11 boss drops an ordinary crawler
   there in one round.
 
-Combat has its own group, with the house rules written into the test as formulas:
+Combat has its own group, with the house rules written into the test as formulas,
+the XP rule and the level curve among them, each mob's and boss's XP checked against
+its rung and its row in the Bestiary:
 - the milestone multiplier at every step, 1 to 25;
 - a weapon's damage with and without Strength, with bonus dice, rolled within its
   range; a free second strike; a spell at its level; a cell's cap; a bank with its

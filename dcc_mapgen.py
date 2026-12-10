@@ -2237,6 +2237,35 @@ def mult_text(m: float) -> str:
     return f"×{m:g}"
 
 
+def mob_xp(level: int, tier: int = 1) -> int:
+    """What a mob or a boss is worth: 100 to the power of (1 + level / 1000)
+    times (1 + tier / 10), rounded down. The tier is its rung on the ladder in
+    COMBAT xp: 1 for an ordinary mob up to 8 for a floor boss."""
+    x = COMBAT["xp"]
+    return int(x["mob_base"] ** ((1 + max(0, level) / x["level_per"]) * (1 + tier / x["tier_per"])))
+
+
+def xp_tier(row: str) -> int:
+    """A COMBAT row's rung on the XP ladder; an ordinary mob's for one it doesn't name."""
+    return COMBAT["xp"]["tiers"].get(row, 1)
+
+
+def level_for_xp(xp: float) -> int:
+    """A crawler's level from their XP: min(250, floor(ln(XP / 25,000 + 1) / ln 1.02) + 1)."""
+    c = COMBAT["xp"]["curve"]
+    return min(c["cap"], int(math.log(max(0, xp) / c["per"] + 1) / math.log(c["growth"])) + 1)
+
+
+def xp_for_level(level: int) -> int:
+    """The least XP that makes a level, by the curve."""
+    c = COMBAT["xp"]["curve"]
+    level = min(max(1, level), c["cap"])
+    xp = max(0, int(c["per"] * (c["growth"] ** (level - 1) - 1)) - 2)
+    while level_for_xp(xp) < level:
+        xp += 1
+    return xp
+
+
 def dice_avg(n: int, sides: int) -> float:
     return n * (sides + 1) / 2
 
@@ -2414,6 +2443,7 @@ class MobBuild:
     hit_tier: str = ""         # the COMBAT tier it hits as, if not its own tier's
     title: str = ""            # what it is called instead of its tier's boss: a Floor 8 "Legendary"
     mult: float = 1.0          # its floor's multiplier on every hit (floor_mult)
+    xp_rung: int = 0           # its rung on the XP ladder, if not its tier's or its dice's
 
     @property
     def hp(self) -> int:
@@ -2441,6 +2471,16 @@ class MobBuild:
     @property
     def is_boss(self) -> bool:
         return is_boss_row(self.hits_as)
+
+    @property
+    def xp_tier(self) -> int:
+        """Its rung on the XP ladder: its tier's, or the row's it hits by if
+        that is higher (an elite, a mayor and a hunter are on the third)."""
+        return self.xp_rung or max(xp_tier(hit_tier(self.tier, self.name)), xp_tier(self.hits_as))
+
+    @property
+    def xp(self) -> int:
+        return mob_xp(self.level, self.xp_tier)
 
     @property
     def dice(self) -> Tuple[int, int]:
@@ -2722,6 +2762,7 @@ def floor_bestiary(fl) -> List[MobBuild]:
                           band=tuple(z.level_range), description=card.name,
                           per_level=points, hit_tier=hits, well_built=well)
             b.title = card.rarity if card.rarity in builds else ""
+            b.xp_rung = FLOOR8_CFG["card_xp"].get(card.rarity, 0)
             out.append(b)
         for rarity, text, level in (("Legendary", z.legendary, z.legendary_level),
                                     ("Unique", z.unique, z.unique_level)):
@@ -2732,6 +2773,7 @@ def floor_bestiary(fl) -> List[MobBuild]:
                               where=where, description=text, default_kind="brute", sentence=True,
                               well_built=True, per_level=points, hit_tier=hits)
                 b.title = rarity
+                b.xp_rung = FLOOR8_CFG["card_xp"][rarity]
                 out.append(b)
 
     for z in getattr(fl, "zones", None) or []:                     # floor 8
@@ -2793,9 +2835,10 @@ def bestiary_section(fl) -> List[str]:
          f"What it simply is — exploding, regenerating, hunting by sound — costs nothing. "
          f"*Even for* is the crawler level with as many points to spend: a fair fight on "
          f"paper, before a crawler's gear and class, and before the trick, which is what "
-         f"usually decides it.", "",
-         "| Mob | Where | Level | Build | STR | DEX | CON | INT | CHA | HP | MP | Melee | Even for |",
-         "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+         f"usually decides it. *XP* is what it's worth dead, at the level shown; the rule is "
+         f"under Combat.", "",
+         "| Mob | Where | Level | Build | STR | DEX | CON | INT | CHA | HP | MP | Melee | Even for | XP |",
+         "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     if isinstance(fl, Floor8):
         cb = FLOOR8_CFG["card_builds"]
         o[-2:-2] = [
@@ -2817,7 +2860,7 @@ def bestiary_section(fl) -> List[str]:
         s = b.stats
         o.append(f"| {b.name} | {b.where} | {level} | {kind} | " +
                  " | ".join(str(s[x]) for x in STAT_ORDER) +
-                 f" | {b.hp:,} | {b.mp} | +{b.melee} | {b.even_for} |")
+                 f" | {b.hp:,} | {b.mp} | +{b.melee} | {b.even_for} | {b.xp:,} |")
     poor = [b for b in beasts if b.poor]
     if poor:
         o += ["", "**Poorly built**, and it shows:", ""]
@@ -3001,6 +3044,34 @@ def combat_section() -> List[str]:
     for t, (die, att) in c["boss_dice"].items():
         o.append(f"| {t} | d{die} | {att} |")
     o += ["", "The attacks a round past city are this project's extension of the table.", ""]
+    x = c["xp"]
+    cv = x["curve"]
+    rungs = {}
+    for row, rung in x["tiers"].items():
+        rungs.setdefault(rung, []).extend({"ordinary": ["ordinary mobs"],
+                                           "elite": ["elites", "mayors", "hunters"]}
+                                          .get(row, [f"{row} bosses"]))
+    levels = [lv for lv in (1, 10, 25, 50, 75, 100, 150) if lv <= cv["cap"]]
+    o += ["### Experience", "",
+          f"A mob or a boss is worth {x['mob_base']} to the power of (1 + its level ÷ "
+          f"{x['level_per']:,}) × (1 + its tier ÷ {x['tier_per']}), rounded down. The tier is its "
+          f"rung on this ladder. The Bestiary gives each one's XP.", "",
+          "| Tier | What | " + " | ".join(f"XP at L{lv}" for lv in levels) + " |",
+          "|---:|---|" + "---:|" * len(levels)]
+    for rung in sorted(rungs):
+        o.append(f"| {rung} | {and_list(rungs[rung])} | "
+                 + " | ".join(f"{mob_xp(lv, rung):,}" for lv in levels) + " |")
+    marks = [lv for lv in (2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 200, 250)
+             if lv <= cv["cap"]]
+    o += ["", "### Levels", "",
+          f"A crawler's level is the whole part of ln(XP ÷ {cv['per']:,} + 1) ÷ ln {cv['growth']:g}, "
+          f"plus one, and never past {cv['cap']}. Each level takes {cv['growth'] - 1:.0%} more XP "
+          f"than the one before: {xp_for_level(2):,} for Level 2.", "",
+          "| Level | " + " | ".join(str(lv) for lv in marks) + " |",
+          "|---|" + "---:|" * len(marks),
+          "| XP in all | " + " | ".join(f"{xp_for_level(lv):,}" for lv in marks) + " |",
+          "| XP from the level before | "
+          + " | ".join(f"{xp_for_level(lv) - xp_for_level(lv - 1):,}" for lv in marks) + " |", ""]
     th = c["to_hit"]
     o += ["### To hit", "",
           f"Provisional. A d20, plus the attacker's skill bonus (a half of their skill level for "
@@ -8041,6 +8112,10 @@ FLOOR8_CFG = {
     "card_builds": {"Common": (2, "ordinary"), "Uncommon": (2, "elite"), "Rare": (3, "elite"),
                     "Very Rare": (3, "elite"), "Mythic": (4, "elite"),
                     "Legendary": (5, "elite"), "Unique": (9, "elite")},
+    # A creature's rung on the XP ladder, by its card's rarity: a Legendary a
+    # county boss's and a Unique a floor boss's, as their points are.
+    "card_xp": {"Common": 1, "Uncommon": 1, "Rare": 2, "Very Rare": 3, "Mythic": 4,
+                "Legendary": 5, "Unique": 8},
     "well_built_from": "Rare",
     # A totem deals this much more damage, in percent, to one of a bond its own
     # bond is strong against.

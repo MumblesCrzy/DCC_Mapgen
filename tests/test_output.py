@@ -3941,6 +3941,57 @@ class CombatTest(unittest.TestCase):
         self.assertTrue(mg.hits(10, 5, 1, 12, 12, 6))         # and 16 is enough
         self.assertEqual(mg.hit_chance(5, 0, 12, 12, 5), 0.6)
 
+    def test_experience(self):
+        """A mob's XP is 100 ^ ((1 + level / 1000) x (1 + tier / 10)), rounded
+        down, the tier its rung on the ladder; a crawler's level is
+        min(250, floor(ln(XP / 25,000 + 1) / ln 1.02) + 1)."""
+        ladder = {"ordinary": 1, "neighborhood": 2, "elite": 3, "borough": 3, "city": 4,
+                  "county": 5, "state": 6, "country": 7, "floor": 8}
+        for row, rung in ladder.items():
+            self.assertEqual(mg.xp_tier(row), rung, row)
+        for level, tier in ((1, 1), (50, 1), (70, 3), (95, 8), (138, 8), (30, 4)):
+            self.assertEqual(mg.mob_xp(level, tier),
+                             int(100 ** ((1 + level / 1000) * (1 + tier / 10))), (level, tier))
+        self.assertEqual((mg.mob_xp(1, 1), mg.mob_xp(50, 1), mg.mob_xp(100, 8)), (159, 204, 9120))
+        for xp in (0, 1, 499, 500, 505, 1009, 1010, 73028, 73029, 152565, 10 ** 6, 10 ** 9):
+            self.assertEqual(mg.level_for_xp(xp),
+                             min(250, math.floor(math.log(xp / 25000 + 1) / math.log(1.02)) + 1), xp)
+        self.assertEqual([mg.level_for_xp(x) for x in (0, 499, 500, 73028, 73029, 10 ** 9)],
+                         [1, 1, 2, 69, 70, 250])
+        for level in range(2, 251):
+            need = mg.xp_for_level(level)
+            self.assertEqual((mg.level_for_xp(need - 1), mg.level_for_xp(need)), (level - 1, level), level)
+        self.assertEqual(mg.xp_for_level(1), 0)
+
+    def test_every_mob_and_boss_has_its_xp(self):
+        rung = {"mob": 1, "neighborhood": 2, "mayor": 3, "hunter": 3, "borough": 3, "city": 4,
+                "county": 5, "top": 5, "province": 5, "state": 6, "country": 7, "continent": 8, "floor": 8}
+        card = {"Common": 1, "Uncommon": 1, "Rare": 2, "Very Rare": 3, "Mythic": 4, "Legendary": 5, "Unique": 8}
+        seen = set()
+        for f in mg.FLOORS:
+            res = mg.generate(f, "small", 4242, images=False)
+            beasts = mg.floor_bestiary(res.floor)
+            sec = res.markdown[res.markdown.index("## Combat"):]
+            self.assertIn("### Experience", sec, f"floor {f}")
+            self.assertIn("| 1 | ordinary mobs | 159 | 166 |", sec)
+            self.assertIn("| 3 | elites, mayors, hunters and borough bosses | 400 |", sec)
+            self.assertIn("| XP in all | 500 | 2,061 | 4,878 |", sec)
+            for b in beasts:
+                if f == 8:
+                    want = card[b.title]
+                elif b.tier == "mob" and b.name.startswith("Elite "):
+                    want = 3
+                else:
+                    want = max(rung[b.tier], rung.get(b.hit_tier, 0))
+                self.assertEqual(b.xp_tier, want, f"floor {f} {b.name} ({b.tier})")
+                self.assertEqual(b.xp, int(100 ** ((1 + b.level / 1000) * (1 + want / 10))), b.name)
+                seen.add(want)
+            rows = [ln for ln in res.markdown.split("\n") if ln.startswith("| ") and ln.count("|") == 15]
+            for b in beasts:
+                self.assertTrue(any(ln.startswith(f"| {b.name} | {b.where} | ") and ln.endswith(f"| {b.xp:,} |")
+                                    for ln in rows), f"floor {f} {b.name}")
+        self.assertTrue({1, 2, 3, 4, 8} <= seen, seen)
+
     def test_the_section_is_on_every_floor_and_shared(self):
         self.assertIn("## Combat", mg._SHARED_SECTIONS)
         for f in mg.FLOORS:
