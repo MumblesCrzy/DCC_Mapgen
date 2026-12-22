@@ -613,6 +613,1515 @@
    }
   }
  },
+ "TOTEM_BONDS": [
+  {
+   "name": "Kin",
+   "of": "ordinary beasts and household things",
+   "two": "Each Kin totem stays out 10 s longer.",
+   "three": "A Kin totem that drops comes back once, at a quarter of its health.",
+   "with": "Brawl",
+   "paired": "the Brawl totem deals +15% to whatever last hit the Kin totem.",
+   "strong": [
+    "Loam",
+    "Hollow"
+   ]
+  },
+  {
+   "name": "Ember",
+   "of": "fire and heat",
+   "two": "Each Ember totem deals +10% damage.",
+   "three": "Their hits also burn for 3 s.",
+   "with": "Gale",
+   "paired": "a burn spreads to every enemy totem beside its target.",
+   "strong": [
+    "Thorn",
+    "Rime"
+   ]
+  },
+  {
+   "name": "Tide",
+   "of": "water, and what lives in it",
+   "two": "Each Tide totem heals 2% of its health every 5 s.",
+   "three": "Enemy totems beside a Tide totem move at half speed.",
+   "with": "Rime",
+   "paired": "the Rime totem's first hit on anything the Tide totem has slowed freezes it for 3 s.",
+   "strong": [
+    "Ember",
+    "Flint"
+   ]
+  },
+  {
+   "name": "Spark",
+   "of": "lightning and strange lights",
+   "two": "Each Spark totem's first hit out stuns for 1 s.",
+   "three": "Their hits arc to one more enemy totem, for half.",
+   "with": "Tide",
+   "paired": "anything the Tide totem has hit takes the Spark totem's hits at +20%.",
+   "strong": [
+    "Tide",
+    "Gale"
+   ]
+  },
+  {
+   "name": "Thorn",
+   "of": "forest and green things",
+   "two": "Whatever hits a Thorn totem bleeds for 5 s.",
+   "three": "The bleeding stacks, once for each Thorn totem out.",
+   "with": "Hive",
+   "paired": "the Hive totem deals +20% to anything bleeding.",
+   "strong": [
+    "Tide",
+    "Loam"
+   ]
+  },
+  {
+   "name": "Rime",
+   "of": "ice and cold",
+   "two": "Each Rime totem's hits slow their target for 3 s.",
+   "three": "A totem slowed twice is frozen for 2 s.",
+   "with": "Flint",
+   "paired": "the Flint totem deals +20% to anything slowed or frozen.",
+   "strong": [
+    "Wyrm",
+    "Gale"
+   ]
+  },
+  {
+   "name": "Brawl",
+   "of": "fists, horns and muscle",
+   "two": "Each Brawl totem's Melee bonus is half again as big.",
+   "three": "Each gets one more attack in its first round out.",
+   "with": "Iron",
+   "paired": "the Brawl totem takes 10% less damage too.",
+   "strong": [
+    "Kin",
+    "Iron"
+   ]
+  },
+  {
+   "name": "Blight",
+   "of": "venom and rot",
+   "two": "Each Blight totem's hits poison for 5 s.",
+   "three": "A poisoned enemy totem can't be healed.",
+   "with": "Hollow",
+   "paired": "the Hollow totem deals +20% to anything poisoned.",
+   "strong": [
+    "Thorn",
+    "Glamour"
+   ]
+  },
+  {
+   "name": "Loam",
+   "of": "earth, sand and burrows",
+   "two": "A Loam totem can't be moved or knocked down.",
+   "three": "An enemy totem that arrives beside one is held for 2 s.",
+   "with": "Thorn",
+   "paired": "the Thorn totem heals 5% of its health whenever the Loam totem is hit.",
+   "strong": [
+    "Spark",
+    "Blight"
+   ]
+  },
+  {
+   "name": "Gale",
+   "of": "wings and wind",
+   "two": "Each Gale totem can't be snared in its first 5 s out.",
+   "three": "Each Gale totem stays out 15 s longer.",
+   "with": "Spark",
+   "paired": "the Spark totem's first hit lands on two targets.",
+   "strong": [
+    "Hive",
+    "Brawl"
+   ]
+  },
+  {
+   "name": "Omen",
+   "of": "foresight, curses and cunning",
+   "two": "Once a fight, the squad leader sees the enemy's next card before it's played.",
+   "three": "Once a fight, an Omen totem rolls a missed hit again.",
+   "with": "Glamour",
+   "paired": "an enemy the Glamour totem has charmed attacks its own side once.",
+   "strong": [
+    "Brawl",
+    "Blight"
+   ]
+  },
+  {
+   "name": "Hive",
+   "of": "insects, spiders and crawling things",
+   "two": "Each Hive totem deals +5% damage for each totem its squad has out.",
+   "three": "A Hive totem that drops deals its Melee bonus to everything beside it.",
+   "with": "Blight",
+   "paired": "the Hive totem's hits carry the Blight totem's poison.",
+   "strong": [
+    "Omen",
+    "Hollow"
+   ]
+  },
+  {
+   "name": "Flint",
+   "of": "stone",
+   "two": "The first hit each Flint totem takes is halved.",
+   "three": "Each takes 15% less damage from anything beyond arm's reach.",
+   "with": "Loam",
+   "paired": "whatever tries to move either one takes the Flint totem's Melee bonus.",
+   "strong": [
+    "Ember",
+    "Hive"
+   ]
+  },
+  {
+   "name": "Veil",
+   "of": "ghosts and the restless dead",
+   "two": "The first snare played on a Veil totem each fight fizzles.",
+   "three": "Veil totems arrive unseen, and stay so until they act.",
+   "with": "Omen",
+   "paired": "the squad leader sees what the Veil totem sees, walls or no walls.",
+   "strong": [
+    "Omen",
+    "Kin"
+   ]
+  },
+  {
+   "name": "Wyrm",
+   "of": "dragons and great serpents",
+   "two": "Each Wyrm totem has 10% more health.",
+   "three": "Each Wyrm totem's first hit out strikes everything in front of it.",
+   "with": "Ember",
+   "paired": "the Ember totem's burn lasts twice as long.",
+   "strong": [
+    "Flint",
+    "Spark"
+   ]
+  },
+  {
+   "name": "Hollow",
+   "of": "night hunters and things that feed on people",
+   "two": "A Hollow totem that drops an enemy totem heals 10% of its health.",
+   "three": "When a Hollow totem drops, the next one summoned arrives with 20% more health.",
+   "with": "Veil",
+   "paired": "the Hollow totem arrives unseen beside the Veil totem, and its first hit from hiding is a critical.",
+   "strong": [
+    "Veil",
+    "Iron"
+   ]
+  },
+  {
+   "name": "Iron",
+   "of": "metal, arms and armor",
+   "two": "Each Iron totem takes 10% less damage.",
+   "three": "Once a fight, an Iron totem takes a hit meant for the squad leader.",
+   "with": "Wyrm",
+   "paired": "the Wyrm totem takes 10% less damage too.",
+   "strong": [
+    "Rime",
+    "Glamour"
+   ]
+  },
+  {
+   "name": "Glamour",
+   "of": "fair folk, tricksters and enchanters",
+   "two": "The first enemy totem to hit a Glamour totem each fight is charmed for 3 s, and does nothing.",
+   "three": "A charm lasts 6 s.",
+   "with": "Kin",
+   "paired": "the Kin totem can't be picked as a target while the Glamour totem stands.",
+   "strong": [
+    "Wyrm",
+    "Veil"
+   ]
+  }
+ ],
+ "CREATURE_BONDS": {
+  "Abiku": [
+   "Veil",
+   "Kin"
+  ],
+  "Adaro": [
+   "Tide",
+   "Veil"
+  ],
+  "Adders": [
+   "Blight"
+  ],
+  "Adze": [
+   "Hive",
+   "Hollow"
+  ],
+  "Ahuizotl": [
+   "Tide",
+   "Hollow"
+  ],
+  "Al": [
+   "Hollow"
+  ],
+  "Alux": [
+   "Glamour",
+   "Loam"
+  ],
+  "Anansi": [
+   "Hive",
+   "Omen"
+  ],
+  "Anansi's children": [
+   "Hive"
+  ],
+  "Armadillos": [
+   "Iron",
+   "Loam"
+  ],
+  "Asanbosam": [
+   "Hollow",
+   "Iron"
+  ],
+  "Assassin Bugs": [
+   "Hive",
+   "Hollow"
+  ],
+  "Asuras": [
+   "Brawl",
+   "Hollow"
+  ],
+  "Atlantic Wolffish": [
+   "Tide"
+  ],
+  "Aziza": [
+   "Glamour",
+   "Thorn"
+  ],
+  "Baba Yaga": [
+   "Omen",
+   "Hollow"
+  ],
+  "Baccoo": [
+   "Glamour",
+   "Hollow"
+  ],
+  "Badgers": [
+   "Loam",
+   "Brawl"
+  ],
+  "Bakeneko": [
+   "Veil",
+   "Ember"
+  ],
+  "Bank Voles": [
+   "Kin",
+   "Loam"
+  ],
+  "Banshees": [
+   "Veil",
+   "Omen"
+  ],
+  "Barking Deer": [
+   "Kin",
+   "Thorn"
+  ],
+  "Basilisks": [
+   "Blight",
+   "Flint"
+  ],
+  "Basking Sharks": [
+   "Tide"
+  ],
+  "Beavers": [
+   "Tide",
+   "Kin"
+  ],
+  "Bee-eaters": [
+   "Gale",
+   "Hive"
+  ],
+  "Bhuta": [
+   "Veil"
+  ],
+  "Bigfoot": [
+   "Brawl",
+   "Thorn"
+  ],
+  "Birds of Paradise": [
+   "Gale",
+   "Glamour"
+  ],
+  "Black Dogs": [
+   "Hollow",
+   "Veil"
+  ],
+  "Black Widow Spiders": [
+   "Hive",
+   "Blight"
+  ],
+  "Blue-ringed Octopuses": [
+   "Tide",
+   "Blight"
+  ],
+  "Boggarts": [
+   "Hollow",
+   "Glamour"
+  ],
+  "Boto": [
+   "Tide",
+   "Glamour"
+  ],
+  "Box Jellyfish": [
+   "Tide",
+   "Blight"
+  ],
+  "Brahmarakshasas": [
+   "Omen",
+   "Hollow"
+  ],
+  "Bulgasari": [
+   "Iron"
+  ],
+  "Bullet Ants": [
+   "Hive",
+   "Iron"
+  ],
+  "Bullfinches": [
+   "Gale",
+   "Brawl"
+  ],
+  "Bullfrogs": [
+   "Tide",
+   "Kin"
+  ],
+  "Bunyips": [
+   "Tide",
+   "Hollow"
+  ],
+  "Bushbabies": [
+   "Kin"
+  ],
+  "Cadejos": [
+   "Veil",
+   "Hollow"
+  ],
+  "Camel Spiders": [
+   "Hive",
+   "Loam"
+  ],
+  "Capuchin Monkeys": [
+   "Kin",
+   "Omen"
+  ],
+  "Catfish": [
+   "Tide",
+   "Glamour"
+  ],
+  "Centaurs": [
+   "Brawl",
+   "Kin"
+  ],
+  "Chupacabras": [
+   "Hollow"
+  ],
+  "Churel": [
+   "Veil",
+   "Hollow"
+  ],
+  "Ciguapas": [
+   "Glamour",
+   "Thorn"
+  ],
+  "Cipitio": [
+   "Glamour",
+   "Kin"
+  ],
+  "Clouded Leopards": [
+   "Spark",
+   "Kin"
+  ],
+  "Cranes": [
+   "Gale",
+   "Iron"
+  ],
+  "Cuckoos": [
+   "Gale",
+   "Omen"
+  ],
+  "Curupira": [
+   "Thorn",
+   "Ember"
+  ],
+  "Cuttlefish": [
+   "Tide",
+   "Omen"
+  ],
+  "Cyclopes": [
+   "Flint",
+   "Brawl"
+  ],
+  "Deathstalker Scorpions": [
+   "Hive",
+   "Blight"
+  ],
+  "Desert Monitors": [
+   "Loam",
+   "Omen"
+  ],
+  "Divs": [
+   "Hollow",
+   "Brawl"
+  ],
+  "Dokkaebi": [
+   "Glamour",
+   "Brawl"
+  ],
+  "Domovoi": [
+   "Kin",
+   "Glamour"
+  ],
+  "Douens": [
+   "Veil",
+   "Glamour"
+  ],
+  "Draugr": [
+   "Veil",
+   "Rime"
+  ],
+  "Drills": [
+   "Kin",
+   "Brawl"
+  ],
+  "Driver Ants": [
+   "Hive"
+  ],
+  "Drop Bears": [
+   "Kin",
+   "Brawl"
+  ],
+  "Dullahan": [
+   "Veil",
+   "Hollow"
+  ],
+  "Duppies": [
+   "Veil"
+  ],
+  "Each-uisge": [
+   "Tide",
+   "Hollow"
+  ],
+  "Eagle Owls": [
+   "Gale",
+   "Hollow"
+  ],
+  "Egbere": [
+   "Glamour",
+   "Thorn"
+  ],
+  "El Silbón": [
+   "Veil",
+   "Gale"
+  ],
+  "Eloko": [
+   "Thorn",
+   "Hollow"
+  ],
+  "Empusa": [
+   "Hollow",
+   "Ember"
+  ],
+  "Fearsome Critters": [
+   "Kin",
+   "Thorn"
+  ],
+  "Fenrir's cub": [
+   "Hollow",
+   "Rime"
+  ],
+  "Fire Salamanders": [
+   "Ember"
+  ],
+  "Firefly Squid": [
+   "Tide",
+   "Ember"
+  ],
+  "Fishing Cats": [
+   "Kin",
+   "Tide"
+  ],
+  "Flying Foxes": [
+   "Gale",
+   "Kin"
+  ],
+  "Fomorians": [
+   "Tide",
+   "Hollow"
+  ],
+  "Fossegrim": [
+   "Tide",
+   "Glamour"
+  ],
+  "Frigatebirds": [
+   "Gale",
+   "Iron"
+  ],
+  "Furies": [
+   "Gale",
+   "Hollow"
+  ],
+  "Garter Snakes": [
+   "Blight",
+   "Kin"
+  ],
+  "Garuda-kin": [
+   "Gale",
+   "Ember"
+  ],
+  "Ghouls": [
+   "Veil",
+   "Loam"
+  ],
+  "Glass Frogs": [
+   "Tide",
+   "Flint"
+  ],
+  "Goatmen": [
+   "Brawl",
+   "Hollow"
+  ],
+  "Goliath Frogs": [
+   "Tide",
+   "Brawl"
+  ],
+  "Gorgon spawn": [
+   "Blight",
+   "Flint"
+  ],
+  "Gumiho": [
+   "Glamour",
+   "Hollow"
+  ],
+  "Hairy Men": [
+   "Brawl",
+   "Thorn"
+  ],
+  "Hammerhead Sharks": [
+   "Tide",
+   "Iron"
+  ],
+  "Hammerkops": [
+   "Gale",
+   "Iron"
+  ],
+  "Harpies": [
+   "Gale",
+   "Hollow"
+  ],
+  "Hermit Crabs": [
+   "Tide",
+   "Flint"
+  ],
+  "Hidebehinds": [
+   "Thorn",
+   "Hollow"
+  ],
+  "Hodags": [
+   "Thorn",
+   "Brawl"
+  ],
+  "Hooded Crows": [
+   "Gale",
+   "Hollow"
+  ],
+  "Horned Vipers": [
+   "Blight",
+   "Loam"
+  ],
+  "Horseshoe Crabs": [
+   "Tide",
+   "Iron"
+  ],
+  "Howler Monkeys": [
+   "Kin",
+   "Thorn"
+  ],
+  "Huldra": [
+   "Glamour",
+   "Thorn"
+  ],
+  "Hungry ghosts": [
+   "Veil"
+  ],
+  "Ifrit": [
+   "Ember",
+   "Hollow"
+  ],
+  "Jackalopes": [
+   "Kin",
+   "Glamour"
+  ],
+  "Jackrabbits": [
+   "Kin",
+   "Loam"
+  ],
+  "Jenny Greenteeth": [
+   "Tide",
+   "Hollow"
+  ],
+  "Jiangshi": [
+   "Veil",
+   "Brawl"
+  ],
+  "Jinn": [
+   "Ember",
+   "Gale"
+  ],
+  "Jumbies": [
+   "Veil",
+   "Hollow"
+  ],
+  "Kappa": [
+   "Tide",
+   "Brawl"
+  ],
+  "Kasa-obake": [
+   "Veil",
+   "Kin"
+  ],
+  "Kelpies": [
+   "Tide",
+   "Glamour"
+  ],
+  "Kikimora": [
+   "Veil",
+   "Kin"
+  ],
+  "Killdeer": [
+   "Gale",
+   "Brawl"
+  ],
+  "Killer Whales": [
+   "Tide",
+   "Hollow"
+  ],
+  "King Cobras": [
+   "Blight"
+  ],
+  "Kingfishers": [
+   "Gale",
+   "Tide"
+  ],
+  "Kinnaras": [
+   "Gale",
+   "Glamour"
+  ],
+  "Kitsune": [
+   "Glamour",
+   "Ember"
+  ],
+  "Knockers": [
+   "Loam",
+   "Flint"
+  ],
+  "Koschei the Deathless": [
+   "Veil",
+   "Omen"
+  ],
+  "Kurangaituku": [
+   "Gale",
+   "Hollow"
+  ],
+  "La Diablesses": [
+   "Glamour",
+   "Hollow"
+  ],
+  "La Llorona": [
+   "Veil",
+   "Tide"
+  ],
+  "La Llorona's children": [
+   "Veil",
+   "Tide"
+  ],
+  "Lagahoo": [
+   "Hollow",
+   "Veil"
+  ],
+  "Lamassu": [
+   "Gale",
+   "Flint"
+  ],
+  "Lamia": [
+   "Blight",
+   "Glamour"
+  ],
+  "Laughing Kookaburras": [
+   "Gale",
+   "Kin"
+  ],
+  "Leafy Sea Dragons": [
+   "Tide",
+   "Wyrm"
+  ],
+  "Leprechauns": [
+   "Glamour"
+  ],
+  "Leshy": [
+   "Thorn",
+   "Glamour"
+  ],
+  "Lestrygonians": [
+   "Brawl",
+   "Flint"
+  ],
+  "Lindworms": [
+   "Wyrm",
+   "Blight"
+  ],
+  "Lion's Mane Jellyfish": [
+   "Tide",
+   "Blight"
+  ],
+  "Lionfish": [
+   "Tide",
+   "Blight"
+  ],
+  "Makara": [
+   "Tide",
+   "Wyrm"
+  ],
+  "Mama D'Leau": [
+   "Tide",
+   "Blight"
+  ],
+  "Mami Wata": [
+   "Tide",
+   "Glamour"
+  ],
+  "Mami Wata's court": [
+   "Tide",
+   "Glamour"
+  ],
+  "Mandarin Ducks": [
+   "Gale",
+   "Tide"
+  ],
+  "Manticore cubs": [
+   "Blight",
+   "Brawl"
+  ],
+  "Mare": [
+   "Hollow",
+   "Omen"
+  ],
+  "Marid": [
+   "Tide",
+   "Gale"
+  ],
+  "Min Min lights": [
+   "Spark",
+   "Veil"
+  ],
+  "Mockingbirds": [
+   "Gale",
+   "Omen"
+  ],
+  "Moko Jumbies": [
+   "Veil",
+   "Gale"
+  ],
+  "Moles": [
+   "Loam",
+   "Hollow"
+  ],
+  "Monk Seals": [
+   "Tide",
+   "Brawl"
+  ],
+  "Moon Bears": [
+   "Brawl",
+   "Hollow"
+  ],
+  "Mothmen": [
+   "Hive",
+   "Omen"
+  ],
+  "Muldjewangk": [
+   "Tide",
+   "Hollow"
+  ],
+  "Musk Oxen": [
+   "Kin",
+   "Rime"
+  ],
+  "Nagas": [
+   "Blight",
+   "Tide"
+  ],
+  "Nahuales": [
+   "Omen",
+   "Kin"
+  ],
+  "Nasnas": [
+   "Hollow"
+  ],
+  "Nightjars": [
+   "Gale",
+   "Hollow"
+  ],
+  "Ninki Nanka spawn": [
+   "Wyrm",
+   "Tide"
+  ],
+  "Nisse": [
+   "Kin",
+   "Glamour"
+  ],
+  "Northern Pike": [
+   "Tide",
+   "Iron"
+  ],
+  "Nue": [
+   "Hollow",
+   "Spark"
+  ],
+  "Nurse Sharks": [
+   "Tide",
+   "Kin"
+  ],
+  "Nøkken": [
+   "Tide",
+   "Glamour"
+  ],
+  "Obayifo": [
+   "Hollow",
+   "Ember"
+  ],
+  "Oni": [
+   "Brawl",
+   "Hollow"
+  ],
+  "Papa Bois": [
+   "Thorn",
+   "Kin"
+  ],
+  "Papatuanuku's wrath": [
+   "Loam",
+   "Flint"
+  ],
+  "Parrotfish": [
+   "Tide",
+   "Omen"
+  ],
+  "Patupaiarehe": [
+   "Glamour",
+   "Gale"
+  ],
+  "Peri": [
+   "Glamour",
+   "Gale"
+  ],
+  "Persian Cats": [
+   "Kin"
+  ],
+  "Pishacha": [
+   "Hollow",
+   "Veil"
+  ],
+  "Pishtacos": [
+   "Hollow"
+  ],
+  "Poison Dart Frogs": [
+   "Blight",
+   "Tide"
+  ],
+  "Ponaturi": [
+   "Tide",
+   "Hollow"
+  ],
+  "Praying Mantises": [
+   "Hive",
+   "Brawl"
+  ],
+  "Preta": [
+   "Veil"
+  ],
+  "Pricolici": [
+   "Hollow",
+   "Veil"
+  ],
+  "Psoglav": [
+   "Hollow",
+   "Brawl"
+  ],
+  "Pufferfish": [
+   "Tide",
+   "Blight"
+  ],
+  "Púca": [
+   "Glamour",
+   "Hollow"
+  ],
+  "Quetzalcoatl's shade": [
+   "Wyrm",
+   "Veil"
+  ],
+  "Rainbow Serpent spawn": [
+   "Wyrm",
+   "Tide"
+  ],
+  "Rakshasas": [
+   "Hollow",
+   "Glamour"
+  ],
+  "Ravana's shade": [
+   "Veil",
+   "Hollow"
+  ],
+  "Red Kites": [
+   "Gale"
+  ],
+  "Redcaps": [
+   "Hollow",
+   "Iron"
+  ],
+  "Rhinoceros Beetles": [
+   "Hive",
+   "Brawl"
+  ],
+  "Robins": [
+   "Gale",
+   "Hollow"
+  ],
+  "Roc chicks": [
+   "Gale",
+   "Flint"
+  ],
+  "Rolling Calves": [
+   "Veil",
+   "Ember"
+  ],
+  "Rougarou": [
+   "Hollow",
+   "Brawl"
+  ],
+  "Rusalki": [
+   "Tide",
+   "Veil"
+  ],
+  "Saci": [
+   "Glamour",
+   "Gale"
+  ],
+  "Sand Cats": [
+   "Loam",
+   "Kin"
+  ],
+  "Sandgrouse": [
+   "Gale",
+   "Loam"
+  ],
+  "Sasabonsam": [
+   "Hollow",
+   "Gale"
+  ],
+  "Sasquatch": [
+   "Brawl",
+   "Thorn"
+  ],
+  "Satyrs": [
+   "Glamour",
+   "Thorn"
+  ],
+  "Scylla": [
+   "Tide",
+   "Hollow"
+  ],
+  "Sea Urchins": [
+   "Tide",
+   "Hollow"
+  ],
+  "Secretary Birds": [
+   "Gale",
+   "Omen"
+  ],
+  "Selkies": [
+   "Tide",
+   "Glamour"
+  ],
+  "Sergeant Majors": [
+   "Tide",
+   "Brawl"
+  ],
+  "Shaitan": [
+   "Ember",
+   "Hollow"
+  ],
+  "Sirens": [
+   "Glamour",
+   "Tide"
+  ],
+  "Skinwalkers": [
+   "Hollow",
+   "Omen"
+  ],
+  "Sloth Bears": [
+   "Kin",
+   "Thorn"
+  ],
+  "Snakeheads": [
+   "Tide",
+   "Blight"
+  ],
+  "Snapping Turtles": [
+   "Tide",
+   "Flint"
+  ],
+  "Soucouyants": [
+   "Ember",
+   "Hollow"
+  ],
+  "Spectacled Bears": [
+   "Kin",
+   "Omen"
+  ],
+  "Spider Crabs": [
+   "Tide",
+   "Hive"
+  ],
+  "Stag Beetles": [
+   "Hive",
+   "Brawl"
+  ],
+  "Stingrays": [
+   "Tide",
+   "Blight"
+  ],
+  "Stonefish": [
+   "Tide",
+   "Flint"
+  ],
+  "Strigoi": [
+   "Hollow",
+   "Veil"
+  ],
+  "Strix": [
+   "Gale",
+   "Hollow"
+  ],
+  "Sugar Gliders": [
+   "Gale",
+   "Kin"
+  ],
+  "Surgeonfish": [
+   "Tide",
+   "Iron"
+  ],
+  "Swallows": [
+   "Gale"
+  ],
+  "Swordfish": [
+   "Tide",
+   "Iron"
+  ],
+  "Taniwha": [
+   "Wyrm",
+   "Tide"
+  ],
+  "Tasmanian Devils": [
+   "Hollow",
+   "Ember"
+  ],
+  "Tengu": [
+   "Gale",
+   "Brawl"
+  ],
+  "Thunderbird chicks": [
+   "Spark",
+   "Gale"
+  ],
+  "Tikoloshe": [
+   "Hollow",
+   "Glamour"
+  ],
+  "Trolls": [
+   "Flint",
+   "Brawl"
+  ],
+  "Trumpetfish": [
+   "Tide"
+  ],
+  "Tunche": [
+   "Thorn",
+   "Veil"
+  ],
+  "Turkish Vans": [
+   "Kin",
+   "Iron"
+  ],
+  "Upyr": [
+   "Hollow",
+   "Veil"
+  ],
+  "Valkyries": [
+   "Gale",
+   "Iron"
+  ],
+  "Vampire Bats": [
+   "Gale",
+   "Hollow"
+  ],
+  "Vampires": [
+   "Hollow"
+  ],
+  "Vetalas": [
+   "Veil",
+   "Omen"
+  ],
+  "Vila": [
+   "Glamour",
+   "Gale"
+  ],
+  "Vodyanoi": [
+   "Tide",
+   "Hollow"
+  ],
+  "Wallcreepers": [
+   "Gale",
+   "Flint"
+  ],
+  "Wampus Cats": [
+   "Hollow",
+   "Omen"
+  ],
+  "Weaver Birds": [
+   "Gale",
+   "Omen"
+  ],
+  "Wendigo": [
+   "Rime",
+   "Hollow"
+  ],
+  "Werewolves": [
+   "Hollow",
+   "Brawl"
+  ],
+  "Whip Snakes": [
+   "Blight"
+  ],
+  "Will-o'-the-wisps": [
+   "Ember",
+   "Veil"
+  ],
+  "Wolf Spiders": [
+   "Hive",
+   "Hollow"
+  ],
+  "Yakshas": [
+   "Thorn",
+   "Glamour"
+  ],
+  "Yara-ma-yha-who": [
+   "Hollow",
+   "Thorn"
+  ],
+  "Yowies": [
+   "Brawl",
+   "Thorn"
+  ],
+  "Yuki-onna": [
+   "Rime",
+   "Veil"
+  ],
+  "Zahhak": [
+   "Wyrm",
+   "Hollow"
+  ],
+  "Zombies": [
+   "Veil",
+   "Blight"
+  ],
+  "a Cadejo Alpha": [
+   "Veil",
+   "Hollow"
+  ],
+  "a Dragon King": [
+   "Wyrm",
+   "Tide"
+  ],
+  "a Draugr King": [
+   "Veil",
+   "Rime"
+  ],
+  "a Fomorian King": [
+   "Tide",
+   "Hollow"
+  ],
+  "a Gorgon": [
+   "Blight",
+   "Flint"
+  ],
+  "a Great Oni Lord": [
+   "Brawl",
+   "Hollow"
+  ],
+  "a Great Taniwha": [
+   "Wyrm",
+   "Tide"
+  ],
+  "a Hodag King": [
+   "Thorn",
+   "Brawl"
+  ],
+  "a Hydra": [
+   "Wyrm",
+   "Blight"
+  ],
+  "a Jötunn": [
+   "Rime",
+   "Brawl"
+  ],
+  "a Lagahoo Lord": [
+   "Hollow",
+   "Veil"
+  ],
+  "a Manticore": [
+   "Blight",
+   "Brawl"
+  ],
+  "a Marid Sultan": [
+   "Tide",
+   "Gale"
+  ],
+  "a Minotaur": [
+   "Brawl",
+   "Flint"
+  ],
+  "a Naga Raja": [
+   "Blight",
+   "Tide"
+  ],
+  "a Nine-Tailed Fox": [
+   "Glamour",
+   "Ember"
+  ],
+  "a Rakshasa King": [
+   "Hollow",
+   "Glamour"
+  ],
+  "a Roc": [
+   "Gale",
+   "Flint"
+  ],
+  "a Sasabonsam Elder": [
+   "Hollow",
+   "Gale"
+  ],
+  "a Sphinx": [
+   "Omen",
+   "Flint"
+  ],
+  "a Thunderbird": [
+   "Spark",
+   "Gale"
+  ],
+  "a Vampire Voivode": [
+   "Hollow",
+   "Iron"
+  ],
+  "a Vodyanoi Tsar": [
+   "Tide",
+   "Hollow"
+  ],
+  "a Yowie Chieftain": [
+   "Brawl",
+   "Thorn"
+  ],
+  "a Zmey": [
+   "Wyrm",
+   "Ember"
+  ],
+  "an Adze Queen": [
+   "Hive",
+   "Hollow"
+  ],
+  "an Orochi": [
+   "Wyrm",
+   "Tide"
+  ],
+  "the Bahamut": [
+   "Tide",
+   "Wyrm"
+  ],
+  "the Bhoota Vahana": [
+   "Veil",
+   "Brawl"
+  ],
+  "the Black Shuck": [
+   "Hollow",
+   "Veil"
+  ],
+  "the Bokor's Baron": [
+   "Veil",
+   "Omen"
+  ],
+  "the Bunyip King": [
+   "Tide",
+   "Hollow"
+  ],
+  "the Chimera": [
+   "Ember",
+   "Brawl"
+  ],
+  "the Chupacabra Prime": [
+   "Hollow"
+  ],
+  "the Cú Sídhe": [
+   "Glamour",
+   "Hollow"
+  ],
+  "the Gashadokuro": [
+   "Veil",
+   "Brawl"
+  ],
+  "the Grootslang": [
+   "Loam",
+   "Wyrm"
+  ],
+  "the Jersey Devil": [
+   "Gale",
+   "Hollow"
+  ],
+  "the Kraken": [
+   "Tide",
+   "Hollow"
+  ],
+  "the Likho": [
+   "Omen",
+   "Hollow"
+  ],
+  "the Loch Ness Monster": [
+   "Tide",
+   "Wyrm"
+  ],
+  "the Lusca": [
+   "Tide",
+   "Hollow"
+  ],
+  "the Mapinguari": [
+   "Thorn",
+   "Brawl"
+  ],
+  "the Mothman": [
+   "Hive",
+   "Omen"
+  ],
+  "the Ninki Nanka": [
+   "Wyrm",
+   "Tide"
+  ],
+  "the Nuckelavee": [
+   "Tide",
+   "Blight"
+  ],
+  "the Ol' Higue Queen": [
+   "Ember",
+   "Hollow"
+  ],
+  "the Rainbow Serpent": [
+   "Wyrm",
+   "Tide"
+  ],
+  "the Simurgh": [
+   "Gale",
+   "Omen"
+  ],
+  "the Sluagh": [
+   "Veil",
+   "Gale"
+  ],
+  "the Wendigo Elder": [
+   "Rime",
+   "Hollow"
+  ],
+  "the Wild Hunt's master": [
+   "Veil",
+   "Gale"
+  ],
+  "the Yeti": [
+   "Rime",
+   "Brawl"
+  ]
+ },
+ "TOTEM_PERSONALITIES": [
+  {
+   "name": "Proud",
+   "plays": "won't touch anything a lesser totem has already wounded; +10% damage against the rarest enemy totem out."
+  },
+  {
+   "name": "Bored",
+   "plays": "leaves 10 s early unless something out is rarer than it is."
+  },
+  {
+   "name": "Loyal",
+   "plays": "stays 15 s past its time while its summoner is under half health."
+  },
+  {
+   "name": "Spiteful",
+   "plays": "remembers who flagged it; the first time it's summoned each day, it takes one swing at its own squad's nearest totem."
+  },
+  {
+   "name": "Hungry",
+   "plays": "heals from whatever it drops; if nothing has dropped in 30 s, it picks its own target."
+  },
+  {
+   "name": "Vain",
+   "plays": "+10% damage with a crowd of ghosts watching, -10% with none."
+  },
+  {
+   "name": "Patient",
+   "plays": "does nothing for its first 5 s out, then its first hit is a critical."
+  },
+  {
+   "name": "Jealous",
+   "plays": "won't share the field with a totem of its own rarity or rarer; one of the two leaves, on a coin toss."
+  },
+  {
+   "name": "Talkative",
+   "plays": "narrates; it can't arrive unseen, and the other squad hears the plan."
+  },
+  {
+   "name": "Cowardly",
+   "plays": "unsummons itself at 20% health, so it's never dropped."
+  },
+  {
+   "name": "Wrathful",
+   "plays": "+5% damage each time it's hit, and it won't leave when its time is up while an enemy totem stands."
+  }
+ ],
+ "SAFE_ROOMS8": {
+  "1": [
+   "a corner bar",
+   "a hotel lobby bar",
+   "an all-night diner",
+   "a basement jazz club",
+   "a coffee shop off the main square",
+   "a food court in an underground arcade",
+   "a noodle counter in a train station concourse",
+   "a rooftop restaurant"
+  ],
+  "2": [
+   "a fast-food restaurant by the highway",
+   "a bowling alley's snack bar",
+   "a dockworkers' canteen",
+   "a student union bar",
+   "a hospital cafeteria",
+   "a strip-mall pizza place",
+   "a truck stop diner",
+   "a stadium concession stand"
+  ],
+  "3": [
+   "a village pub",
+   "a roadside motel's breakfast room",
+   "a petrol station with a lunch counter",
+   "a fishing-harbor chip shop",
+   "a mountain hut that serves soup",
+   "a farm shop tea room",
+   "a park visitor center cafe",
+   "a lakeside boathouse bar"
+  ]
+ },
  "STRUCTURES": [
   "a national capitol building",
   "a cathedral",
@@ -812,5 +2321,61 @@
   "Hoarding flags; they have more than twenty.",
   "Camped on the far stairwell already.",
   "Following your squad. Not subtly."
+ ],
+ "BLOCKER_SQUADS": [
+  "Plus Ones",
+  "The Fine Print",
+  "Exact Change",
+  "No Vacancy",
+  "Return to Sender",
+  "Out of Office",
+  "Lost and Found",
+  "The Back Row",
+  "Grace Period",
+  "The Waiting List",
+  "Do Not Disturb",
+  "Terms and Conditions"
+ ],
+ "BLOCKER_LOGOS": [
+  "a bent spoon",
+  "a padlock with no key",
+  "a rubber duck",
+  "a folded map",
+  "an upturned crown",
+  "a stopped clock",
+  "a chipped mug",
+  "a die showing a one"
+ ],
+ "BLOCKER_TACTICS": [
+  "Dug in at the door, holding every card they have for your first summon.",
+  "Offers to step aside for one of your totems. Means it, mostly.",
+  "Spread out along the last stretch, calling ahead the moment they see you.",
+  "Spent the night drilling in a practice arena, and their cooldowns haven't come back.",
+  "Built a barricade across the door out of whatever the street had lying around.",
+  "Sleeping in shifts. Whoever is awake holds the flags.",
+  "Want the duel more than the door: they'll take any challenge you offer, one totem at a time.",
+  "Saving their mystic cards for your squad leader.",
+  "Two of them are badly hurt, and they want this over fast.",
+  "Waiting inside the stairwell's entrance hall. You won't see them until you're at the door.",
+  "Out to steal your totems, not to kill you. They'll settle for either.",
+  "Have their longest-lasting totem summoned before you're in sight.",
+  "Haven't slept since Phase 2 and are making mistakes.",
+  "Talk the whole way in, and lie about how many of them there are.",
+  "Holding one Mythic totem back until you're at the door.",
+  "Will let one of your crawlers through if the rest stay. Squads are unbreakable, and they know it."
+ ],
+ "HOLDER_PLANS": [
+  "Runs straight for the door and trusts its totems to clear it.",
+  "Circles wide and comes at the door from the far side, after dark.",
+  "Waits out of sight for another squad to thin the blockers first.",
+  "Sends one crawler ahead to draw the blockers off, and the rest come in behind.",
+  "Offers the blockers everything it has left to stand aside. It has a lot left.",
+  "Hunts the blockers one squad at a time on the way in, weakest first.",
+  "Goes to ground until the last day, then makes one run at it.",
+  "Has made a deal with one of the squads at its door already.",
+  "Split up at the drop, and comes in from three sides at once.",
+  "Is hurt from the keymaster fight, and slower than it should be.",
+  "Doesn't know yet that anyone is waiting at its door.",
+  "Leaves the key with its fastest crawler, who goes alone; the rest are the distraction."
  ]
 }

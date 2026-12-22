@@ -31,11 +31,23 @@ A procedural floor/map generator in the style of the *Dungeon Crawler Carl* book
 - **Floor 6** (The Hunting Grounds) — Floor 3's grid reskinned as jungle, with hunter parties (written up hunter by hunter; see [Hunters](#hunters)) and a bounty board.
   - **Towns:** Zockau, the hunters' city, sits in the middle of the top row, and an XL town always sits in the middle of the southern edge (a town already there grows to XL and keeps its name). Outside Zockau there is always at least one entrance to each crawler club: the Desperado Club in every XL town, the southern one included, and Club Vanquisher in one other town. The map gives each town's clubs a line of their own. A boss whose cell a town takes moves to a region with none, so the floor keeps all its bosses, and the Elite always lives in a town that's there. Quests don't unlock stairwells on this floor: none of its stairwells is locked behind one.
 - **Floor 7** (The Great Race) — the race through one-way glass tubes that the books' crawlers never got to run. The course is a set of choices: from the starting chute, then at every hub, pick one of the tubes out. A small floor is 3 choices, 5 times, in 6 days; a medium 5, 7 and 9; a large 7, 9 and 12. Every tube leads to a hub in the next row (3 on a small or medium floor, 4 on a large), the last row's to the exit portals, and every hub ahead can be reached from every hub behind.
-  - **Threat levels:** every tube's label is plain, and gives its length in km and miles with the hours beside it at a walking pace of 5 km/h (3 mph); a floor's countdown is that many hours of walking. Lv 0 has nothing in it and runs about half the floor; Lv 1 is a puzzle gate, an equation or riddle that is probably a galactic in-joke and takes sponsor support ("What is the relative mass of black hole Alpha-619?"), with a note for the DM, from a bank of over fifty drawn from the books' lore, dealt so that no floor asks one twice; Lv 2 is ordinary mobs on a hike, about a third of the floor; Lv 3 a corridor of elite mobs; Lv 4 mobs and a lot of traps; Lv 5 to 9 a short corridor and then a boss, a borough, city, county, state or country boss by the level, which reopens as soon as the boss or the party is dead, the boss respawned. Every hub offers a slow tube, a fight and a boss corridor at the least, the slow one usually a zero tube. Mobs and bosses come from Floors 1 and 2's banks.
+  - **Threat levels:** every tube's label is plain, and gives its length in km and miles with the hours beside it at a walking pace of 5 km/h (3 mph); a floor's countdown is that many hours of walking. Lv 0 has nothing in it and runs about half the floor; Lv 1 is a puzzle gate, an equation or riddle that is probably a galactic in-joke and takes sponsor support ("What is the relative mass of black hole Alpha-619?"), with a note for the DM, from a bank of over fifty drawn from the books' lore, dealt so that no floor asks one twice; Lv 2 is ordinary mobs on a hike, about a third of the floor; Lv 3 a corridor of elite mobs; Lv 4 mobs and a lot of traps; Lv 5 to 9 a short corridor and then a boss, a neighborhood, borough, city, county or floor boss by the level, which reopens a while after the boss or the party is dead, the boss respawned. Every hub offers a slow tube, a fight and a boss corridor at the least, the slow one usually a zero tube. Mobs and bosses come from Floors 1 and 2's banks.
+  - **Bosses climb with the course:** the chute and the first rows (the first third of the course, and always row 1) have only neighborhood and borough bosses (Lv 5–6), the middle third borough to county (Lv 6–8), and the last third city, county or the floor's own (Lv 7–9). A row's boss corridors are dealt so it repeats a tier only once it has used every one it can hold, and no hub offers the same tier twice. The Threat Levels section says where each stage runs, and each row says what its boss corridors can be. The stages are `boss_stages` in `FLOOR7_CFG`.
+  - **Mobs climb too:** a tube's mobs come from its row's band, which runs from Level 45–55 out of the chute to 66–78 out of the last row, with an elite corridor's 8 higher, against a party expected at 65 to 73: the first rows are under the party and the last ones over it. Each row says its band. The two ends are `mob_climb` in `FLOOR7_CFG`.
+  - **Tubes shut behind a party:** every tube stays shut for a while after a party goes in, the higher the threat the longer: an hour for a zero or puzzle tube, 2 to 4 for the fights, and 5, 6, 8, 10 and 12 for a boss corridor by tier, counted from the end of the fight (`hold` in `FLOOR7_CFG`). From the middle or the back of the pack, a fight or a boss corridor is sometimes shut when the party reaches it (one time in five, or two in five), with the hours until it opens in the write-up and on the map; a slow tube never is, and from the front nothing is.
+  - **The janitors:** this floor's janitor mob is a swarm, one to a floor from a bank of eight out of fairy tales (the Piper's Rats, the Cobbler's Elves, the Breadcrumb Birds, the Tin Soldiers, the Gingerbread Men, the Briar Hedge, the Frog Princes, the Red Shoes), and it doesn't wait for the race to end. It comes down the chute at hour 12 and goes down every tube at once, by a crawler's rules but for the uses: each tube's mouth holds it for the hours that tube stays shut, and it walks the tube at half the pace. So it takes the shortest way into every hub, which is the boss corridors, and is at the exit portals days before the countdown ends; every hub's line and card give the hour its front gets there, and every tube's line the hours it goes in and comes out. Everything behind the front is the swarm, which is what makes the long tubes look safe: nothing catches a party inside a zero tube, and the far end has mostly been the swarm's for days (now and then no faster tube leads to a hub, and it really is clear; the hub's hour says). It is something to run from. It starts at Level 40, a mob on a floor boss's points, and grows 12 levels a day on what the race leaves, with 2 more for every boss the party leaves dead and 5 for every crawler it eats; a table gives its level and the health that breaks it off a party (a quarter of its own, for 3 hours' grace) day by day. Nothing kills it, a safe room keeps it out but not away, and a party behind the front gets ahead again only by walking through it. Its section also says what the party notices when the front is close, what being in it does, and what slows it. It is in the Bestiary and on the map, and can be edited or rewritten. Its numbers are `pursuer` in `FLOOR7_CFG`.
   - **Uses:** the lower the threat, the fewer parties a tube takes before it closes: a zero tube once, a puzzle tube twice, up to five for Lv 4. Tubes are one way. The slow tubes are the trap: two zero tubes in a row and the countdown wins.
   - **Where you start:** the pods open in order, and the write-up says where the party is in the pack, front, middle or back (rolled per seed; editable). From the middle, the zero tubes of the first half of the course are closed by the time you reach them; from the back, every zero tube is, and the puzzle tubes of the first half too. The write-up marks each closed tube, and the map strikes it through.
   - **Hubs:** every one is a pitstop, and each rolls what it has: a safe room three times in four, a shop three in five, a guild hall one in five, and an entrance to the Desperado Club and to Club Vanquisher one in four each (the odds are `FLOOR7_CFG["pitstop"]`). The write-up and the map say what each has; now and then a hub is a bare junction. The map draws the course top to bottom, a card per hub listing its tubes in colour by band, and a line to each hub its tubes reach. Click a hub or a tube to edit it. The floor's two canon achievements are listed, and reach the box suggestions.
-- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder.
+- **Floor 8** (Ghosts of Earth) — polar folklore map with totem cards and a deckmaster ladder. The write-up gives all three phases: Phase 1's zones and their creatures, Phase 2's region and deckmasters, and Phase 3, the race home or, without a key, another region. The Summary gives the days each runs (1–14, 15–17 and 18–21 on the usual 21-day countdown). Every region has safe rooms, 2, 4 or 8 by the floor's size (small, medium, large): each is in its zone's write-up, with what it is and how far and which way it is from the starting structure, and is a numbered square on its region's map. The first is always 4–9 km from the start; the rest are spread over the rings and wedges. What a safe room is comes from `SAFE_ROOMS8` in `data/floor8.json`, and how many from `SIZE8_CFG`. Each region's Legendaries and its Unique are in the Bestiary with full stat lines and hits: a Legendary on a county boss's points (5 a level) and a Unique, a demigod in the books, on a floor boss's (9). A zone's own creatures are statted by their card's rarity, not as ordinary mobs: Common and Uncommon on 2 points a level, Rare and Very Rare on 3, Mythic on 4. Every one of them, a Unique included, hits as a mob does: one attack a round, a Common on d6s and the rest on d8s, times the floor's multiplier. A rarer creature is stronger by its points, which are its health and what it adds to a hit (`card_builds` in `FLOOR8_CFG`). Every card has a bond, or two, out of eighteen marks (Kin, Ember, Tide, Spark, Thorn, Rime, Brawl, Blight, Loam, Gale, Omen, Hive, Flint, Veil, Wyrm, Hollow, Iron, Glamour), the creature's own wherever it's caught and given by what the creature is: Killer Whales are Tide + Hollow, the Yeti Rime + Brawl. The **Totem Synergies** section says what two or three of a bond out together do, what each pairing does, which two bonds each is strong against (25% more damage, `strong_bonus`), and which of each region's creatures carry which. Each creature's bonds are `CREATURE_BONDS` in `data/floor8.json`; one added to the bank without an entry there gets a single bond by its name. A Mythic, Legendary or Unique card has a personality, which says how the totem behaves once it's out. Bonds and personalities are `TOTEM_BONDS` and `TOTEM_PERSONALITIES` in `data/floor8.json`, and both can be changed on a card in the edit panel.
+  - **Where on Earth:** a squad is somewhere different in each phase, and the floor has three maps.
+    - **Phase 1** is in the region the squad picked for itself. In the books that's one of 293 regions all over the Earth; here it's any of the 60 places in `data/floor8.json`. `--place Havana` (or **Starting place** in the app and on the page) picks it, and the place says which folklore region it's in. `--list-places` names them all. Left alone, the seed picks.
+    - **Phase 2** is somewhere else. The squad is offered three other regions, each of a different folklore and none its own (the books' announcement says "at least two"), and goes to one. That region has a map of its own, **Phase 2 region**, with its own zones and creatures; the deckmasters, the vending machine and the key are on it, not on the squad's own map. Its two stairwells belong to the squads that started there.
+    - **Phase 3 with a key** is back on the first map: the race home, below.
+    - **Phase 3 without a key** is a third region. The squad is offered two or three, none of them its own or one Phase 2 offered, where key-holders are racing home. It's placed at a key-holder's stairwell door in the one it picks, with other squads after the same key; the stairwell opens to that squad's key only, so the way down is to take it. The write-up gives how many squads there have keys, two to four key-holders by the map's size (crawlers, levels, six totems, where each is dropped, the way to its stairwell, how many wait at its door and what it means to do), whose door the party is at, and the squads there with it. The map, **Phase 3 region, without a key**, numbers each key-holder's drop and draws its line home, the party's in red.
+    - **Picking:** the write-up takes the first region offered each time and lists the others. `--phase2` and `--phase3` take another, by its number as offered or by name (`--phase2 2`, `--phase3 Bergen`); the app and the page have a 1st/2nd/3rd pick for each, and **Choice** under Phase 2 or No key in the edit panel takes a number or a name. A place that wasn't offered works too, and the write-up says it was the DM's call. Another pick deals that region again and nothing else: a region is the same on a seed however the squad gets to it.
+    - Each is dealt on a stream of its own, so the squad's own region is what it was on any seed. A floor file from before this has its deckmasters lifted out of the squad's zones and gets the regions a fresh build would.
+  - **Phase 3, the race home:** the countdown's last four days, from midnight on December 26th. Fewer than half the region's squads (a quarter to 45%) have their key; each is dropped at a random point in the region and races home to the stairwell by its own start, which the key opens for that squad alone. Every other squad is a **blocker**: at midnight it's placed at a key-holder's stairwell door, as many to a door as there are blockers to key-holders, with its six totems and the cards it has left, and its only way down is to take that squad's key before the floor collapses. The write-up says how many hold keys and how many block each door; where the party is dropped and how far it is in a straight line to their stairwell, in km, miles and hours on foot at 5 km/h, through which zones; which rival squads have keys and race home, which block the party's door and which block someone else's; and, for a party with no key, points to the region it goes to instead. **At your door** lists the squads waiting there, each with its crawlers and their levels, six totems (Common to Mythic, rarest first; a rival keeps what it caught) and how it means to stop you. The map marks the drop, draws the dashed line home, and says under the map how far it is and how many wait; a click on either opens Phase 3 in the edit panel. Dealt on a stream of its own, so nothing else on a floor moved; a floor file from before Phase 3 gets what a fresh build of its seed would. The blocking squads' names, logos and tactics are `BLOCKER_SQUADS`, `BLOCKER_LOGOS` and `BLOCKER_TACTICS` in `data/floor8.json`.
   - **Card rarities:** T'Ghee cards come in seven rarities: Common, Uncommon, Rare, Very Rare, Mythic, Legendary and Unique. Each region's creatures are banked by rarity. Its Common and Uncommon creatures, three of each, and two of its Rares are local animals whose real name, taken literally, is what they do: Monk Seals (seals that know martial arts) in the Caribbean, Poison Dart Frogs (play darts, poisoned) in Latin America, Moon Bears (moon you, then maul you) in East Asia. Everything rarer is supernatural: the rest of the Rares, four Very Rare, four Mythic and five Legendary. Its one Unique is a local legend: the Kraken, Scylla, Baba Yaga, the Loch Ness Monster, Bulgasari, the Yeti, the Simurgh, Anansi, La Llorona, the Lusca, Bigfoot or Kurangaituku.
   - **Where they live:** rarer creatures live farther out. Every zone holds two, each written up with its totem card: Common and Uncommon in ring 1, Rare and Very Rare in ring 2, Very Rare and Mythic in ring 3. Legendaries keep their places in the outer rings, and the Unique keeps to one outer zone, away from them where it can be, at level 90 to 99. Rival squads carry what they've caught, Common to Very Rare. The map shows each zone's rarer creature, its commoner one after a "+", and marks the Unique. The banks are each region's `creatures` in `data/floor8.json`. A floor file from before rarities gets the creatures a fresh build of its seed would, and its rival squads keep their totems.
 - **Floor 9** (Faction Wars) — the nine-slice pie around Larracos, warlords, stance paths.
@@ -393,6 +405,52 @@ shows the map instead of the built-in preview.
 through a generate and checks the write-up, the map list and the rendered preview all
 arrive — this is what CI runs against the packaged builds.
 
+## Crew level: a floor for the crew you have
+
+Every floor is written for the books' crawlers. Carl and Donut reach Floor 8 at about
+Level 70, and that's the crew its zones, deckmasters and rival squads are set against.
+A crew that's ahead of that, or behind it, would find the floor too soft or too hard.
+
+Give the level of your crew's highest crawler as it arrives on the floor, and every
+level on the floor moves by the difference from the level the floor is written for:
+
+```
+python dcc_mapgen.py --floor 8 --seed 42 --crew 100      # written for 70: every level 30 higher
+python dcc_mapgen.py --list-crew-levels                  # what each floor is written for
+```
+
+In the app it's **Crew level**, under the size and seed; on the web page it's **Crew's
+highest level** under **More options**. Both say what the floor in front of you is
+written for. Left blank, the floor is as written.
+
+| Floor | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Written for Level | 1 | 10 | 13 | 27 | 41 | 47 | 63 | 70 | 81 | none | 100 |
+
+- **What moves:** mob bands, bosses, janitors, settlement guards and their mayors,
+  Floor 6's hunters, Floor 7's swarm, Floor 8's deckmasters, keymaster, Legendaries,
+  Uniques, blocking squads and key-holders, Floor 11's bosses, shopkeepers, and the two
+  crawler levels the Bestiary measures bosses against. The Bestiary's stats, hits and
+  cutoffs are worked out from the levels as moved.
+- **What doesn't:** anything else. A band moved whole is rolled the same way, so the
+  same seed gives the same map, mobs, names, loot and other crawlers at any crew level,
+  and a mob keeps its build (a brute stays a brute, with more points). What a dead mob
+  leaves behind on Floor 4 (grubs, hatchlings) stays at Level 1 or 2. Floor 10 is a
+  race with no mob levels, and doesn't take a crew level.
+- **By the same number of levels, not in proportion:** Floor 8's first ring is
+  Level 40–50 for a crew at 70, and 70–80 for a crew at 100. The gaps between a floor's
+  own levels stay as written.
+- **Never below Level 1:** a crew far behind a low floor moves it as far down as its
+  lowest mob allows, and the Summary says so.
+- **The Summary's first line** says the crew level the floor was built for and how far
+  its levels moved. A floor file keeps it, and the floor is drawn again the same way;
+  the edit panel shows it but doesn't change it, since that would mean building the
+  floor again.
+- **The levels a floor is written for** are `MOB_BUILDS.crew_levels` in
+  `data/common.json`: the leaderboard level of the floor before, which is Carl's at the
+  end of that floor's book, and 70 for Floor 8. Change them there if your reading of
+  the books differs.
+
 ## Floor files: make a floor your own
 
 Every floor can be saved as a **floor file**, `floorN_size_seedS.floor.json`, which
@@ -428,7 +486,9 @@ A panel opens to the right of the map:
     named train by its line in the key, and a hub by its line in the guild key.
   - **Floor 5:** a quadrant by its slice; its faction, mob, sites, castle and ruler by
     their lines; the castle by its marker; the factions by the line under the map.
-  - **Floor 8:** a zone by its slice of its ring, and a deckmaster by its zone's DM line.
+  - **Floor 8:** a zone by its slice of its ring, a safe room by its numbered square,
+    and Phase 3 by its drop marker or its line under the map; on Phase 2's map a deckmaster by its zone's DM line; on the
+    map for a squad without a key, a key-holder by its numbered drop.
   - **Floor 9:** a team by its slice, and a stairwell chamber by its icon.
   - **Floor 10:** on each heat's map, the heat, a segment (its number or its hazard),
     and the field of rivals.
@@ -559,7 +619,8 @@ shows a screen reader nothing but the window's title.
 - The first visit downloads Python, a few megabytes, and takes a few seconds to start
   on a phone. After that it is cached.
 - **Every option the desktop app has**, under **More options**, shown for the floors
-  that take it: the countdown, mob levels and folklore region; on Floors 1 and 2 the
+  that take it: the countdown, the crew's highest level, mob levels, and Floor 8's folklore region, starting place and
+  picks of region for Phases 2 and 3; on Floors 1 and 2 the
   boss-chamber stairwells and the neighborhood stairwell and borough boss sliders; Floor
   9's warlord names, wildcard faction and projected winner and runner-up (picked from the
   factions, the only names the generator takes); Floor 10's vehicle and party size.
@@ -833,6 +894,11 @@ that does to a crawler:
   d12 county, d20 state and d100 country and up, with two attacks a round from borough,
   three from county and four from continent. The table gives the dice, the biggest
   hit, the attacks a round and the to-hit bonus, a fifth of the level.
+- **The floor's multiplier:** every mob's and boss's hit is then multiplied by half
+  the floor's number, plus one (×1.5 on Floor 1, ×5 on Floor 8, ×6.5 on Floor 11),
+  the whole hit, rounded down. The table shows it as `(9d6+10) ×5`, and the biggest
+  hit, the rounds and the cutoffs are all after it. It's `floor_mult` under `COMBAT`
+  in `data/common.json`.
 - **Rounds to drop** an ordinary crawler on the floor and a leaderboard one, at
   average rolls, with the crawler's points spread evenly.
 - **One round** is the level below which one round of its hardest hits drops a
@@ -844,8 +910,11 @@ that does to a crawler:
 
 Ordinary mobs gain a point a level to a crawler's three and hit with one die, so an
 ordinary crawler lives through a full round of their own floor's mobs even at the
-dice's most. Bosses are a different matter: Floor 11's floor boss, with four attacks
-a round of 27d100+180, drops an evenly spread ordinary crawler in one round.
+dice's most and with the floor's multiplier. Floor 8 is the exception: its creatures
+are statted by their cards, and a round of a rarer one's hardest hits can drop an
+ordinary crawler. Bosses are a different matter: Floor 11's floor boss, with four
+attacks a round of (27d100+180) ×6.5, drops an evenly spread ordinary crawler in one
+round.
 
 Each build is seeded by the mob itself, so the same mob at the same level always
 has the same stats, and adding the Bestiary moved nothing else on any floor. The
@@ -872,6 +941,15 @@ The Bestiary's hits are worked out by them. In short:
   flat bonus, times one plus its percentage.
 - **Mobs** hit one die, and one more per five levels (d6 ordinary, d8 for elites,
   mayors and hunters), plus a third of STR or INT, at d20 + level ÷ 5 to hit.
+- **The floor multiplier:** every mob's and boss's damage is times half the floor's
+  number, plus one. Not a crawler's or a pet's.
+- **Experience:** a mob or a boss is worth 100 ^ ((1 + level ÷ 1,000) × (1 + tier ÷ 10)),
+  rounded down, where the tier is its rung on a ladder: 1 ordinary mobs, 2 neighborhood
+  bosses, 3 elites, mayors, hunters and borough bosses, 4 city, 5 county, 6 state,
+  7 country, 8 floor (and continent). The Bestiary has an **XP** column. A crawler's
+  level is min(250, floor(ln(XP ÷ 25,000 + 1) ÷ ln 1.02) + 1): 500 XP for Level 2, and
+  2% more for each level after. On Floor 8 a creature's rung goes by its card's rarity
+  (`card_xp`). All of it is `xp` under `COMBAT` in `data/common.json`.
 - **Bosses** hit one die, and one more per five levels, of their tier's die, plus a
   third of their main stat (INT for a caster, STR for the rest): d6 neighborhood, d8 borough, d10 city, d12 county, d20 state, d100 country,
   continent and floor. The attacks a round past city are this project's extension of
@@ -1012,6 +1090,7 @@ python dcc_mapgen.py --floor 5  --size medium --seed 42                         
 python dcc_mapgen.py --floor 6  --size large  --seed 42                                    # The Hunting Grounds: jungle, hunter parties, bounty board
 python dcc_mapgen.py --floor 7  --size medium --seed 42                                    # The Great Race: one-way tubes, hubs, threat levels
 python dcc_mapgen.py --floor 8  --size medium --region "East Asia" --seed 42               # Ghosts of Earth: folklore polar map, totem cards
+python dcc_mapgen.py --floor 8  --place Havana --phase2 2 --phase3 Bergen --seed 42        # start in Havana; Phase 2 in the 2nd region offered; no key, so Bergen
 python dcc_mapgen.py --floor 9  --size large  --warlords generated --wildcard --seed 42    # Faction Wars: nine-slice pie around Larracos
 python dcc_mapgen.py --floor 10 --size medium --vehicle biological --party 3 --seed 42     # Don't Come In Last: seven-heat race season
 python dcc_mapgen.py --floor 11 --size large  --seed 42                                    # A Parade of Horribles: route, judges, arena boss
@@ -1027,6 +1106,7 @@ python dcc_mapgen.py --floor 2 --size large --save maps/     # writes maps/floor
 python dcc_mapgen.py --floor 1 --size massive --seed 1        # Country: 16 Cities, 1 Country Boss
 python dcc_mapgen.py --floor 1 --size continent --seed 1       # Continent: 25 Cities, 1 Continent Boss
 python dcc_mapgen.py --floor 1 --size large --stair-chance 0.5 --borough-boss-rate 0.5
+python dcc_mapgen.py --floor 8 --seed 42 --crew 100            # a crew whose highest is Level 100: every level 30 higher
 
 # Add room-level detail to a neighborhood you already generated and are playing:
 python dcc_mapgen.py --rooms-for my_floor1.md --rooms-for-label C --seed 42 --image roomC.png
@@ -1239,10 +1319,15 @@ city bosses. It checks:
   hit, attacks and to-hit, the rounds that drop an ordinary and a leaderboard
   crawler, and the level that lives through a round, and the floor's cutoff comes
   from its ordinary mobs, not its bosses;
+- every hit is multiplied by half the floor's number, plus one, the multipliers
+  written into the test, and a build made off any floor hits as written;
 - an ordinary crawler lives through a round of every ordinary mob on their floor,
-  and the Floor 11 boss drops an ordinary crawler there in one round.
+  Floor 8's rarer creatures aside, and the Floor 11 boss drops an ordinary crawler
+  there in one round.
 
-Combat has its own group, with the house rules written into the test as formulas:
+Combat has its own group, with the house rules written into the test as formulas,
+the XP rule and the level curve among them, each mob's and boss's XP checked against
+its rung and its row in the Bestiary:
 - the milestone multiplier at every step, 1 to 25;
 - a weapon's damage with and without Strength, with bonus dice, rolled within its
   range; a free second strike; a spell at its level; a cell's cap; a bank with its
@@ -1340,7 +1425,26 @@ the boss tiers written into the test. It checks:
   the chute has nothing, and a hub's line names exactly what it rolled;
 - where the party starts closes the tubes the rule says, in the write-up and on the
   map, and every start comes up;
-- the Bestiary has every tube's mob and boss, and the days can be set.
+- the Bestiary has every tube's mob and boss, and the days can be set;
+- mobs climb row by row: every tube's band is inside its row's, the rows step up
+  from under the party's level to over it, and each row says its band;
+- every tube shuts behind a party for its threat's hours and says so; from the front no corridor is shut on arrival, from the
+  middle and the back fight and boss corridors are at the odds written into the
+  test, never for longer than they stay shut, and never a slow tube;
+- the janitors' clock: down the chute at hour 12, into each tube once its mouth has
+  held them, out after twice its hours at pace, at each hub by the first tube to get
+  them there, row by row, and at the exit before the floor ends; a zero tube's far
+  end is theirs before anyone walking it more often than not, but not always; the
+  hours are in the write-up and on the map;
+- the janitor mob is a swarm from the bank, Level 40 and growing 12 a day, in the
+  summary, its own section with its level and break-out health by day, the Bestiary
+  (a mob on a floor boss's points, never poorly built) and the map; it is dealt on
+  its own, so nothing else moved, a floor file from before it gets the one its seed
+  would, and one a DM has rewritten is kept, with its clock by its own start;
+- bosses climb row by row: nothing above borough in the chute or row 1, no
+  neighborhood boss past the first third, every row inside its stage; no hub offers
+  a tier twice, and no row deals a tier a second time before every one it can hold
+  has come up once; every tier comes up, and each row says what it can hold.
 
 Floor 8's card rarities have their own group, with the seven rarities, each ring's
 two, and every region's Unique written into the test. It checks:
@@ -1356,6 +1460,100 @@ two, and every region's Unique written into the test. It checks:
   the map shows both creatures and marks the Unique; nothing says "Epic";
 - a floor file from before rarities, one mob a zone, opens with the same creatures,
   and its rival squads keep their totems.
+
+Floor 8's Phase 3 has its own group, with its rules written into the test. It checks:
+- Phase 3 is the countdown's last four days, after days 1–14 and 15–17, and a
+  shorter countdown squeezes the first two phases instead; the section sits
+  between Phase 2 and the rival squads;
+- fewer than half the squads have a key, a quarter to 45%, and as many squads
+  block the party's door as there are blockers to each key-holder, give or take
+  the rounding;
+- the drop is in the zone its bearing and distance put it in; the way home is the
+  straight line to the middle of the stairwell's zone, its km, miles and hours
+  written up, through the zones it crosses; the map draws it;
+- a rival with a key races home and never blocks; every squad at the door holds six
+  different totems from the region, Common to Mythic, rarest first, a rival keeping
+  what it caught; names, logos and tactics are from the banks, none twice at a door;
+  a party without a key is pointed to the region it goes to;
+- nothing else on the floor moved, and a floor file from before Phase 3 gets the
+  same one; no blocking squad's words read as a threat sign.
+
+A crew's level has its own group, with the level each floor is written for written
+into the test. It checks:
+- every floor but the Tenth says what level it's written for, and takes a crew level;
+- on every such floor, a crew ahead or behind moves every mob's and boss's level and
+  band by the difference, leaves Floor 4's newly hatched alone, keeps each mob's name,
+  place, tier and build, and gives the same write-up but for its numbers and the same
+  maps; the Summary says the crew's level, the floor's and how far the levels moved;
+- a crew at the floor's own level changes nothing but that line;
+- Floor 8 for a crew at 100: zones in all three regions, Legendaries, Uniques,
+  deckmasters, the keymaster, blocking squads and key-holders are each 30 higher, as
+  are the rule about deckmasters, the map's ring bands, shopkeepers and the leaderboard
+  crawler the Bestiary measures against;
+- levels stop at 1: a Level 2 crew on Floor 3 moves it 7 down and is told that's all;
+- a floor's own settings are put back after a build, and after one that fails;
+- a floor file and a redraw keep the crew's level, a Floor 8 region dealt again on a
+  changed pick is dealt at it, and the edit panel shows it locked;
+- Floor 10, and a level under 1 or over 999, are refused.
+
+Floor 8's Legendaries and Uniques have their own group. It checks that every one, in
+all three regions, is in the Bestiary under its zone at its level, a Legendary on a
+county boss's points and a Unique on a floor boss's, the most there is, each hitting once a round on an elite's die, none poorly built, with
+its row in the write-up; that the zones' own creatures are still ordinary mobs; and
+that a crew level moves them with everything else.
+
+Floor 8's totems have their own group. It checks:
+- a zone's creature is statted by its card's rarity, on the points and dice written
+  into the test, none from Rare up poorly built, each rarity hits no softer than
+  the one below, and nothing on the floor has more than one attack a round;
+- there are eighteen bonds, pairing round in one ring, each strong against two others
+  and with two strong against it, no two strong against each other; every creature in
+  the bank has one or two of its own, every bond is used, and every card, a
+  Legendary's and a Unique's included, carries its creature's;
+- Mythic, Legendary and Unique cards have a personality from the bank and no other
+  card does;
+- the write-up has the synergy table, each region's creatures by bond, and each
+  card's bond and personality on its line;
+- a floor file from before gets what a fresh build would, a region's cards are the
+  same however it's reached, and a DM's own bond or personality is kept.
+
+Floor 8's safe rooms have their own group. It checks:
+- every region, the squad's own and each it goes to, has 2, 4 or 8 by size, no place
+  twice, each inside the region;
+- the first is 4–9 km from the start, the rest go round the rings in turn in wedges
+  of their own, and what each is suits its ring;
+- the Summary and each region's section list them by zone, distance and direction,
+  a zone's heading says it has one, and each has its line in its zone;
+- each map has a numbered square for each, in the slice of the zone it's said to be
+  in, and a click on one finds it;
+- a floor with its safe rooms taken away is otherwise the same floor; a region has
+  the same ones however the squad reaches it, at any crew level;
+- a floor file from before gets what a fresh build would, and one moved in the edit
+  panel moves zone in the write-up.
+
+Where a Floor 8 squad goes has its own group, with the books' counts written into
+the test. It checks:
+- a starting place is found by its name, its city or the start of either, says its
+  region, and gives the zones naming that region would; a place that isn't one, or
+  that's in another region than the one asked for, is refused;
+- Phase 2 offers three regions, each of another folklore and none the squad's own,
+  and takes the first; the deckmasters, the vending machine and the key are in that
+  region's zones, by ring, and none are left in the squad's own; its zones are
+  written up under its city's name with its own folklore's creatures;
+- another pick, by number, name or city, deals that region and nothing else; a
+  place that wasn't offered is taken and said to be the DM's call; a number past
+  the offers, the squad's own start or a name that's no place is refused;
+- a squad without a key is offered two or three regions, both counts turning up,
+  none its own or Phase 2's; fewer than half the squads there have a key; the
+  key-holders written up are two to four by size, each with six totems of that
+  region rarest first, a drop, a stairwell and the way to it, and a plan from the
+  bank, none twice; the party is at one of their doors with up to three squads;
+- the floor has three maps, titled and tied to their sections; the third draws one
+  line home for each key-holder; a deckmaster's map is Phase 2's;
+- a choice changed in the edit panel draws what a fresh build with that pick
+  would, and one that names no place is put back;
+- a floor file from before, deckmasters in the squad's own zones, draws as a fresh
+  build does.
 
 Floor files have their own group:
 - every pinned floor, saved and opened again, draws the same write-up and maps byte

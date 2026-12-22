@@ -81,6 +81,9 @@ default; --borough-boss-rate turns that into a probability too.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import copy
+import functools
 import math
 import random
 import re
@@ -179,9 +182,157 @@ def _load_bank(name: str) -> dict:
         sys.exit(f"missing word bank: {path}")
 
 
+_BANK_KEYS = {}        # what each bank file holds, by its name
 for _bank in ("common", "floor1_2", "floor3", "floor4", "floor5", "floor6", "floor7", "floor8", "floor9", "floor10", "floor11"):
+    _BANK_KEYS[_bank] = list(_load_bank(_bank))
     globals().update(_load_bank(_bank))
 MOB_QUIRKS = [tuple(x) for x in MOB_QUIRKS]   # (text, danger modifier)
+
+
+# ---------------------------------------------------------------------------
+# CREW LEVEL
+# Every floor is written for the books' crawlers: MOB_BUILDS.crew_levels has
+# the level its best crawler arrives at. A DM whose crew is ahead of that, or
+# behind, gives its highest level, and every level on the floor moves by the
+# difference: mob bands, bosses, janitors, guards, hunters, deckmasters, rival
+# squads, shopkeepers. Nothing else about the floor changes, since a band
+# moved whole is rolled the same way.
+#
+# The levels are in each floor's settings, and Floor 4's in its bank, so the
+# move is made there, for as long as a floor is being built or drawn, and put
+# back after. A floor remembers the crew level it was built for (crew_level),
+# and is drawn with the same move.
+# ---------------------------------------------------------------------------
+
+# Which of a floor's settings are levels. Floor 10 has none.
+_LEVEL_KEYS = {
+    1: ("mob_band", "janitor_level"),
+    2: ("mob_band", "janitor_level"),
+    3: ("mob_band", "city_boss_level", "janitor_level", "guard_level"),
+    4: ("mob_band", "janitor_level", "mimic_level"),
+    5: ("mob_band", "city_boss_level"),
+    6: ("mob_band", "city_boss_level", "janitor_level", "guard_level", "hunter_level"),
+    7: ("mob_band", "mob_climb", "boss_level"),
+    8: ("ring_bands", "deckmaster_levels", "keymaster_level", "legendary_levels",
+        "unique_level", "door_levels", "holder_levels"),
+    9: ("forest_band",),
+    11: ("boss_level", "former_level"),
+}
+_CREW_LOCK = threading.RLock()
+_CREW = {"floor": None, "shift": 0, "depth": 0}     # the move in force, if one is
+
+
+def _level_slots(floor: int) -> list:
+    """Where a floor's levels are kept, as (holder, key) pairs."""
+    cfg = FLOOR_CFG[floor] if floor in (1, 2) else globals()[f"FLOOR{floor}_CFG"]
+    slots = [(cfg, k) for k in _LEVEL_KEYS[floor]]
+    if floor == 7:
+        slots.append((cfg["pursuer"], "level"))
+    if floor == 4:
+        # Its bank's mobs, but for what a dead mob leaves behind: grubs and
+        # hatchlings start at Level 1 or 2 whoever is on the train.
+        def walk(v):
+            if isinstance(v, dict):
+                if "level" in v and _lowest(v["level"]) > 2:
+                    slots.append((v, "level"))
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+        for name in _BANK_KEYS["floor4"]:
+            walk(globals()[name])
+    return slots
+
+
+def _moved(v, by: int):
+    """A level, a band or a table of them, every level moved."""
+    if isinstance(v, bool) or not isinstance(v, (int, tuple, list, dict)):
+        return v
+    if isinstance(v, int):
+        return v + by
+    if isinstance(v, dict):
+        return {k: _moved(x, by) for k, x in v.items()}
+    return type(v)(_moved(x, by) for x in v)
+
+
+def _lowest(v) -> int:
+    if isinstance(v, dict):
+        v = list(v.values())
+    return min(_lowest(x) for x in v) if isinstance(v, (tuple, list)) else v
+
+
+def crew_base(floor: int) -> Optional[int]:
+    """The level a floor is written for: its best crawler's as they arrive.
+    None for a floor with no levels to move."""
+    return MOB_BUILDS["crew_levels"][str(floor)] if floor in _LEVEL_KEYS else None
+
+
+def crew_shift(floor: int, crew: Optional[int]) -> int:
+    """How far a floor's levels move for a crew whose highest is `crew`: the
+    difference from the level it's written for, but never so far down that its
+    lowest level would drop below 1."""
+    with _CREW_LOCK:
+        if _CREW["depth"]:
+            return _CREW["shift"]
+        if crew is None or crew_base(floor) is None:
+            return 0
+        lowest = min(_lowest(box[k]) for box, k in _level_slots(floor))
+        return max(crew - crew_base(floor), 1 - lowest)
+
+
+@contextlib.contextmanager
+def crew_levels(floor: int, crew: Optional[int]):
+    """Hold a floor's levels where a crew of that level puts them, for as long
+    as it is being built or drawn. Gives how far they moved."""
+    with _CREW_LOCK:
+        if _CREW["depth"]:              # already held, by whatever called this
+            _CREW["depth"] += 1
+            try:
+                yield _CREW["shift"]
+            finally:
+                _CREW["depth"] -= 1
+            return
+        by = crew_shift(floor, crew)
+        saved = [(box, k, box[k]) for box, k in _level_slots(floor)] if by else []
+        for box, k, v in saved:
+            box[k] = _moved(v, by)
+        _CREW.update(floor=floor, shift=by, depth=1)
+        try:
+            yield by
+        finally:
+            for box, k, v in saved:
+                box[k] = v
+            _CREW.update(floor=None, shift=0, depth=0)
+
+
+def _at_crew_level(fn):
+    """Run a function of a floor with that floor's levels where its crew put them."""
+    @functools.wraps(fn)
+    def run(fl, *args, **kwargs):
+        with crew_levels(getattr(fl, "number", 0), getattr(fl, "crew_level", None)):
+            return fn(fl, *args, **kwargs)
+    return run
+
+
+def crew_line(fl) -> Optional[str]:
+    """The Summary's line for a floor built for a crew's level. Read with the
+    floor's levels held (crew_levels), as the write-up is."""
+    crew, base = getattr(fl, "crew_level", None), crew_base(getattr(fl, "number", 0))
+    if crew is None or base is None:
+        return None
+    by = crew_shift(fl.number, crew)
+    said = f"- **Crew level:** the crew's highest crawler arrives at Level {crew}. "
+    if not by:
+        return said + (f"The floor is written for Level {base}, so its levels are as written."
+                       if crew == base else
+                       f"The floor is written for Level {base}, and its lowest mobs are Level 1 "
+                       f"already, so its levels are as written.")
+    said += (f"The floor is written for Level {base}, so every level on it is "
+             f"{abs(by)} {'higher' if by > 0 else 'lower'}.")
+    if by != crew - base:
+        said += " That's as far down as it goes: its lowest mobs are Level 1."
+    return said
 
 # Behavioral quirk: (text, danger modifier in [-1, 0, +1])
 
@@ -207,6 +358,14 @@ def cap_words(text: str) -> str:
 def possessive(name: str) -> str:
     """"the Brine Knights'", not "the Brine Knights's"; "the Camel-folk's"."""
     return name + ("'" if name.endswith("s") else "'s")
+
+
+def and_list(items) -> str:
+    """ "A", "A and B", "A, B and C"."""
+    items = list(items)
+    if len(items) < 2:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
 
 
 def mid_phrase(name: str) -> str:
@@ -860,6 +1019,7 @@ class Floor:
     seed: int
     elite: Optional[Elite] = None
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     collapse_note: str = ""
     guildmaster_form: str = ""
     guildmaster_blurb: str = ""
@@ -956,9 +1116,12 @@ class Generator:
         lo, hi = self.cfg["mob_band"]
         if self.scaling == "distance" and max_distance > 0:
             frac = distance / max_distance
-            center = lo + frac * (hi - lo)
-            a = max(lo, int(round(center - 1)))
-            b = min(hi, int(round(center + 1)))
+            # Rounded as the band is written, so a crew's level moves a
+            # neighborhood's levels whole.
+            s = _CREW["shift"]
+            center = lo + frac * (hi - lo) - s
+            a = max(lo, int(round(center - 1)) + s)
+            b = min(hi, int(round(center + 1)) + s)
             return (a, max(a, b))
         a = self.rng.randint(lo, hi - 1)
         b = min(hi, a + self.rng.randint(1, 2))
@@ -1395,6 +1558,9 @@ def _sign_index():
     return owners, phrase_re
 
 
+_BOND_TAIL = re.compile(r" Bonds?: [^.]*[.]")
+
+
 def threat_suggestions(text: str, top: int = 3) -> List[ThreatSign]:
     """The threats a floor's own text points to, strongest first.
 
@@ -1413,7 +1579,9 @@ def threat_suggestions(text: str, top: int = 3) -> List[ThreatSign]:
         if line.startswith("## "):
             # The layout says where each place is, not what is there: a river
             # crossing six cells is one river, told of in the cells' own sections.
-            in_layout = line.strip() == "## Layout"
+            # Nor do Floor 8's totem bonds: Tide and Ember are marks on a card,
+            # told of once for every creature that carries them.
+            in_layout = line.strip() in ("## Layout", "## Totem Synergies")
         # A mayor is who runs a town, not what the floor throws at a party: one
         # who once turned back a flood is no sign of deep water.
         in_mayor = line.startswith("- **Mayor:**") or (in_mayor and line.startswith("  "))
@@ -1425,6 +1593,7 @@ def threat_suggestions(text: str, top: int = 3) -> List[ThreatSign]:
         in_puzzle = "A puzzle gate:" in line or (in_puzzle and line.startswith("    "))
         if in_code or in_layout or in_mayor or gear or in_puzzle or not line.strip():
             continue
+        line = _BOND_TAIL.sub("", line)             # a card's bonds, on its creature's line
         found = {}                                  # threat -> its matches on this line
         matches = [m for m in _WORD.finditer(line) if m.group(0).lower() in owners]
         if phrase_re is not None:
@@ -1986,7 +2155,8 @@ def bed_price(floor: int) -> int:
 
 def shopkeeper_levels(floor: int) -> Tuple[int, int]:
     k = SHOP_RULES["shopkeeper_level"]
-    return k["per_floor"] * floor, k["per_floor"] * floor + k["spread"]
+    lo = max(1, k["per_floor"] * floor + _CREW["shift"])     # they move with the floor's levels
+    return lo, lo + k["spread"]
 
 
 def shops_section(floor: int) -> List[str]:
@@ -2053,6 +2223,47 @@ def combat_mult(level: int) -> int:
         if level >= at:
             m = value
     return m
+
+
+def floor_mult(floor: int) -> float:
+    """What every mob's and boss's damage is multiplied by on a floor: half the
+    floor's number, plus one. x1.5 on the First Floor, x5 on the Eighth."""
+    fm = COMBAT["floor_mult"]
+    return fm["base"] + fm["per_floor"] * max(0, floor)
+
+
+def mult_text(m: float) -> str:
+    """ "×5", "×1.5" """
+    return f"×{m:g}"
+
+
+def mob_xp(level: int, tier: int = 1) -> int:
+    """What a mob or a boss is worth: 100 to the power of (1 + level / 1000)
+    times (1 + tier / 10), rounded down. The tier is its rung on the ladder in
+    COMBAT xp: 1 for an ordinary mob up to 8 for a floor boss."""
+    x = COMBAT["xp"]
+    return int(x["mob_base"] ** ((1 + max(0, level) / x["level_per"]) * (1 + tier / x["tier_per"])))
+
+
+def xp_tier(row: str) -> int:
+    """A COMBAT row's rung on the XP ladder; an ordinary mob's for one it doesn't name."""
+    return COMBAT["xp"]["tiers"].get(row, 1)
+
+
+def level_for_xp(xp: float) -> int:
+    """A crawler's level from their XP: min(250, floor(ln(XP / 25,000 + 1) / ln 1.02) + 1)."""
+    c = COMBAT["xp"]["curve"]
+    return min(c["cap"], int(math.log(max(0, xp) / c["per"] + 1) / math.log(c["growth"])) + 1)
+
+
+def xp_for_level(level: int) -> int:
+    """The least XP that makes a level, by the curve."""
+    c = COMBAT["xp"]["curve"]
+    level = min(max(1, level), c["cap"])
+    xp = max(0, int(c["per"] * (c["growth"] ** (level - 1) - 1)) - 2)
+    while level_for_xp(xp) < level:
+        xp += 1
+    return xp
 
 
 def dice_avg(n: int, sides: int) -> float:
@@ -2230,6 +2441,9 @@ class MobBuild:
     stats: Dict[str, int]
     poor: str = ""             # how it is badly built, if it is
     hit_tier: str = ""         # the COMBAT tier it hits as, if not its own tier's
+    title: str = ""            # what it is called instead of its tier's boss: a Floor 8 "Legendary"
+    mult: float = 1.0          # its floor's multiplier on every hit (floor_mult)
+    xp_rung: int = 0           # its rung on the XP ladder, if not its tier's or its dice's
 
     @property
     def hp(self) -> int:
@@ -2257,6 +2471,16 @@ class MobBuild:
     @property
     def is_boss(self) -> bool:
         return is_boss_row(self.hits_as)
+
+    @property
+    def xp_tier(self) -> int:
+        """Its rung on the XP ladder: its tier's, or the row's it hits by if
+        that is higher (an elite, a mayor and a hunter are on the third)."""
+        return self.xp_rung or max(xp_tier(hit_tier(self.tier, self.name)), xp_tier(self.hits_as))
+
+    @property
+    def xp(self) -> int:
+        return mob_xp(self.level, self.xp_tier)
 
     @property
     def dice(self) -> Tuple[int, int]:
@@ -2291,14 +2515,15 @@ class MobBuild:
 
     @property
     def hit(self) -> Tuple[int, str]:
-        """Its biggest single hit, every die at its most, and what is behind it."""
+        """Its biggest single hit, every die at its most, times its floor's
+        multiplier and rounded down, and what is behind it."""
         n, die = self.dice
-        return n * die + self.flat, self.behind
+        return int((n * die + self.flat) * self.mult), self.behind
 
     @property
     def hit_avg(self) -> float:
         n, die = self.dice
-        return dice_avg(n, die) + self.flat
+        return (dice_avg(n, die) + self.flat) * self.mult
 
     @property
     def round_max(self) -> int:
@@ -2367,7 +2592,8 @@ def party_levels(floor: int, beasts: List["MobBuild"]) -> Tuple[int, int, bool]:
     "Top out" is the median of the mobs' band tops, not the highest: Floor 4's
     mimic spawn at the very end of the line would otherwise set the level for
     every boss on the floor. A floor with no ordinary mobs takes it from the bank."""
-    ordinary, leader = MOB_BUILDS["party_levels"][str(floor)]
+    ordinary, leader = (max(1, n + _CREW["shift"])           # a crew's level moves both
+                        for n in MOB_BUILDS["party_levels"][str(floor)])
     tops = sorted(b.band[1] for b in beasts if b.tier == "mob")
     if tops:
         ordinary = tops[len(tops) // 2]
@@ -2414,7 +2640,9 @@ def build_mob(name: str, level: int, tier: str = "mob", *, kind_from: str = "",
     `well_built`. Seeded by the mob itself, so the same mob at the same level is
     always the same build, and statting a floor never moves anything else on it."""
     mb = MOB_BUILDS
-    rng = random.Random(f"build|{name}|{level}|{tier}")
+    # By the level it is written at, so a crew's level moves its points and
+    # leaves what kind of thing it is alone.
+    rng = random.Random(f"build|{name}|{level - _CREW['shift']}|{tier}")
     if kind:
         match = next((t for t in mb["types"] if t["type"] == kind), None)
         weights = list(match["weights"] if match else mb["default_weights"])
@@ -2518,11 +2746,42 @@ def floor_bestiary(fl) -> List[MobBuild]:
             if t.mob:
                 mob(t.mob, t.level_range, where)
             boss(t.boss, where)
-    for z in getattr(fl, "zones", None) or []:                     # floor 8
+    if isinstance(fl, Floor7) and fl.pursuer:
+        out.append(pursuer_build(fl.pursuer))
+
+    def zone8(z, where):
+        """A Floor 8 zone's creatures, then its Legendary and the region's
+        Unique if they are here: each on a boss tier's points and dice, and
+        never poorly built."""
+        builds, ranks = FLOOR8_CFG["card_builds"], list(CARD_RARITIES)
         for card in z.creatures:
-            out.append(build_mob(creature_name(card.name), _middle(z.level_range),
-                                 where=f"zone {z.label}", band=tuple(z.level_range),
-                                 description=card.name))
+            points, hits = builds.get(card.rarity, (None, ""))
+            well = (card.rarity in ranks
+                    and ranks.index(card.rarity) >= ranks.index(FLOOR8_CFG["well_built_from"]))
+            b = build_mob(creature_name(card.name), _middle(z.level_range), where=where,
+                          band=tuple(z.level_range), description=card.name,
+                          per_level=points, hit_tier=hits, well_built=well)
+            b.title = card.rarity if card.rarity in builds else ""
+            b.xp_rung = FLOOR8_CFG["card_xp"].get(card.rarity, 0)
+            out.append(b)
+        for rarity, text, level in (("Legendary", z.legendary, z.legendary_level),
+                                    ("Unique", z.unique, z.unique_level)):
+            if text and level:
+                name = creature_name(text)
+                points, hits = builds[rarity]
+                b = build_mob(name[:1].upper() + name[1:], level, FLOOR8_CFG["card_tiers"][rarity],
+                              where=where, description=text, default_kind="brute", sentence=True,
+                              well_built=True, per_level=points, hit_tier=hits)
+                b.title = rarity
+                b.xp_rung = FLOOR8_CFG["card_xp"][rarity]
+                out.append(b)
+
+    for z in getattr(fl, "zones", None) or []:                     # floor 8
+        zone8(z, f"zone {z.label}")
+    for part in (getattr(fl, "phase2", None), getattr(fl, "no_key", None)):
+        reg = getattr(part, "region", None)                        # floor 8's other regions
+        for z in reg.zones if reg is not None else []:
+            zone8(z, f"{_city8(reg.place)}, zone {z.label}")
     for name, band in getattr(fl, "forest_mobs", None) or []:      # floor 9
         mob(name, band, "the forest")
     if getattr(fl, "lines", None):                                 # floor 4
@@ -2551,6 +2810,8 @@ def floor_bestiary(fl) -> List[MobBuild]:
         mob(fl.janitor, (fl.janitor_level, fl.janitor_level), "the janitors")
     if getattr(fl, "boss", None) and isinstance(fl.boss, Boss):    # floor 11
         boss(fl.boss, "the arena")
+    for b in out:                   # everything on a floor hits by the floor's multiplier
+        b.mult = floor_mult(fl.number)
     return out
 
 
@@ -2574,19 +2835,32 @@ def bestiary_section(fl) -> List[str]:
          f"What it simply is — exploding, regenerating, hunting by sound — costs nothing. "
          f"*Even for* is the crawler level with as many points to spend: a fair fight on "
          f"paper, before a crawler's gear and class, and before the trick, which is what "
-         f"usually decides it.", "",
-         "| Mob | Where | Level | Build | STR | DEX | CON | INT | CHA | HP | MP | Melee | Even for |",
-         "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+         f"usually decides it. *XP* is what it's worth dead, at the level shown; the rule is "
+         f"under Combat.", "",
+         "| Mob | Where | Level | Build | STR | DEX | CON | INT | CHA | HP | MP | Melee | Even for | XP |",
+         "| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+    if isinstance(fl, Floor8):
+        cb = FLOOR8_CFG["card_builds"]
+        o[-2:-2] = [
+            "On this floor a creature's points come from its card's rarity, not from being an "
+            "ordinary mob: " + ", ".join(f"{r} {cb[r][0]}" for r in CARD_RARITIES if r in cb)
+            + f" a level. From {FLOOR8_CFG['well_built_from']} up none is poorly built. Every one "
+              f"hits as a mob does, one attack a round, a Legendary and a Unique included. A "
+              f"summoned totem has its creature's stats.", ""]
     for b in beasts:
         lo, hi = b.band
         level = f"{b.level}" if lo == hi else f"{b.level} ({lo}–{hi})"
         kind = b.kind + (", poorly built" if b.poor else "")
-        if b.tier != "mob":
+        if b.title and b.tier == "mob":
+            kind = f"{b.title}, {kind}"
+        elif b.title:
+            kind = f"{b.title}, {kind}"
+        elif b.tier != "mob":
             kind = f"{b.tier} boss, {kind}"
         s = b.stats
         o.append(f"| {b.name} | {b.where} | {level} | {kind} | " +
                  " | ".join(str(s[x]) for x in STAT_ORDER) +
-                 f" | {b.hp:,} | {b.mp} | +{b.melee} | {b.even_for} |")
+                 f" | {b.hp:,} | {b.mp} | +{b.melee} | {b.even_for} | {b.xp:,} |")
     poor = [b for b in beasts if b.poor]
     if poor:
         o += ["", "**Poorly built**, and it shows:", ""]
@@ -2651,10 +2925,13 @@ def _going_to_die(beasts: List[MobBuild], floor: int) -> List[str]:
         said.append(f"A boss's hit is one die, and one more every {c['levels_per_die']} levels, "
                     f"of its tier's die ({dice(c['boss_dice'])}), plus a third of its STR, or of "
                     f"its INT if it is a caster.")
+    said.append(f"On this floor every hit is then multiplied by {mult_text(floor_mult(floor))}: "
+                f"half the floor's number, plus one.")
     said.append(f"Each hits on a d20 plus a fifth of its level, against {c['to_hit']['base']} "
                 f"plus the crawler's armor. The rules are under Combat, near the end.")
     o = ["", "### You're going to die", "", " ".join(said), "",
-         f"Below, for each: its dice and its attacks a round; how many rounds of average hits "
+         f"Below, for each: its dice, its biggest hit after the multiplier, and its attacks a "
+         f"round; how many rounds of average hits "
          f"drop an ordinary crawler on this floor (level {ordinary}, {crawler_hp(ordinary):,} HP "
          f"with their points spread evenly) and one on the leaderboard (level {leader}, "
          f"{crawler_hp(leader):,} HP); and the level below which one round of its hardest "
@@ -2684,7 +2961,8 @@ def _going_to_die(beasts: List[MobBuild], floor: int) -> List[str]:
     for b in sorted(beasts, key=lambda b: -b.round_max):
         n, die = b.dice
         trick = {"trick": " (trick)", "INT": " (INT)"}.get(b.behind, "")
-        o.append(f"| {b.name} | {b.level} | +{b.to_hit} | {n}d{die}+{b.flat}{trick} | {b.hit[0]:,} "
+        times = f" {mult_text(b.mult)}" if b.mult != 1 else ""
+        o.append(f"| {b.name} | {b.level} | +{b.to_hit} | ({n}d{die}+{b.flat}){times}{trick} | {b.hit[0]:,} "
                  f"| {b.attacks} | {b.rounds_to_drop(ordinary)} | {b.rounds_to_drop(leader)} "
                  f"| {below(b.round_max)} | {below(b.round_max, half=True)} |")
     return o
@@ -2746,18 +3024,54 @@ def combat_section() -> List[str]:
           "| Mob | Die | Attacks a round |", "|---|---:|---:|"]
     for t, (die, att) in c["tiers"].items():
         o.append(f"| {t} | d{die} | {att} |")
+    o += ["", "### The floor multiplier", "",
+          "Every mob's and boss's damage is multiplied by half the floor's number, plus one: the "
+          "whole hit, dice and stat both, rounded down. A mob that rolls 20 on the Eighth Floor "
+          f"does {int(20 * floor_mult(8))}. It's on what a mob or a boss does, not on a crawler "
+          "or a pet.", "",
+          "| Floor | " + " | ".join(str(f) for f in FLOORS) + " |",
+          "|---|" + "---:|" * len(FLOORS),
+          "| Damage | " + " | ".join(mult_text(floor_mult(f)) for f in FLOORS) + " |"]
     n, die = boss_dice(30, "borough")
     o += ["", "### Bosses", "",
           f"A boss's hit is one die, and one more every {c['levels_per_die']} levels, of its "
           f"tier's die, plus {third} of its main stat: INT for a caster, STR for the rest. A "
           f"level-30 borough boss with STR 30 hits for {n}d{die}+{30 // per}, "
           f"{boss_hit(30, 30, 'borough'):g} on average and {boss_max_hit(30, 30, 'borough')} at "
-          f"most. The die climbs with the boss tiers; a top boss of a huge Floor 1 or 2 rolls "
+          f"most, before the floor's multiplier. The die climbs with the boss tiers; a top boss of a huge Floor 1 or 2 rolls "
           f"its own tier's. It hits on a d20 plus a fifth of its level.", "",
           "| Tier | Die | Attacks a round |", "|---|---:|---:|"]
     for t, (die, att) in c["boss_dice"].items():
         o.append(f"| {t} | d{die} | {att} |")
     o += ["", "The attacks a round past city are this project's extension of the table.", ""]
+    x = c["xp"]
+    cv = x["curve"]
+    rungs = {}
+    for row, rung in x["tiers"].items():
+        rungs.setdefault(rung, []).extend({"ordinary": ["ordinary mobs"],
+                                           "elite": ["elites", "mayors", "hunters"]}
+                                          .get(row, [f"{row} bosses"]))
+    levels = [lv for lv in (1, 10, 25, 50, 75, 100, 150) if lv <= cv["cap"]]
+    o += ["### Experience", "",
+          f"A mob or a boss is worth {x['mob_base']} to the power of (1 + its level ÷ "
+          f"{x['level_per']:,}) × (1 + its tier ÷ {x['tier_per']}), rounded down. The tier is its "
+          f"rung on this ladder. The Bestiary gives each one's XP.", "",
+          "| Tier | What | " + " | ".join(f"XP at L{lv}" for lv in levels) + " |",
+          "|---:|---|" + "---:|" * len(levels)]
+    for rung in sorted(rungs):
+        o.append(f"| {rung} | {and_list(rungs[rung])} | "
+                 + " | ".join(f"{mob_xp(lv, rung):,}" for lv in levels) + " |")
+    marks = [lv for lv in (2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 200, 250)
+             if lv <= cv["cap"]]
+    o += ["", "### Levels", "",
+          f"A crawler's level is the whole part of ln(XP ÷ {cv['per']:,} + 1) ÷ ln {cv['growth']:g}, "
+          f"plus one, and never past {cv['cap']}. Each level takes {cv['growth'] - 1:.0%} more XP "
+          f"than the one before: {xp_for_level(2):,} for Level 2.", "",
+          "| Level | " + " | ".join(str(lv) for lv in marks) + " |",
+          "|---|" + "---:|" * len(marks),
+          "| XP in all | " + " | ".join(f"{xp_for_level(lv):,}" for lv in marks) + " |",
+          "| XP from the level before | "
+          + " | ".join(f"{xp_for_level(lv) - xp_for_level(lv - 1):,}" for lv in marks) + " |", ""]
     th = c["to_hit"]
     o += ["### To hit", "",
           f"Provisional. A d20, plus the attacker's skill bonus (a half of their skill level for "
@@ -3791,6 +4105,7 @@ def floor_svg(fl, boss_stairs: bool) -> str:
         return render3_svg(fl)
     return render_svg(fl, boss_stairs)
 
+@_at_crew_level
 def floor_svgs(fl, boss_stairs: bool = True) -> List[Tuple[str, str]]:
     """Every map a floor produces, as (filename suffix, SVG source) pairs, in the
     order they should be shown. The main map's suffix is "" and it comes first;
@@ -3801,7 +4116,17 @@ def floor_svgs(fl, boss_stairs: bool = True) -> List[Tuple[str, str]]:
     out = [("", floor_svg(fl, boss_stairs))]
     if isinstance(fl, Floor):
         out += [(f"_room_{nb.label}", render_room_svg(nb, fl)) for nb in fl.neighborhoods]
+    if isinstance(fl, Floor8):
+        out += [(suffix, render8_svg(fl, phase)) for suffix, phase in floor8_maps(fl)]
     return out
+
+
+def floor8_maps(fl) -> List[Tuple[str, int]]:
+    """Floor 8's maps after its main one, the squad's own region: Phase 2's
+    region, and the region a squad without a key goes to for Phase 3."""
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    return ([("_phase2", 2)] if ph is not None and ph.region is not None else []) + \
+           ([("_phase3", 3)] if nk is not None and nk.region is not None else [])
 
 
 def part_map(fl, path) -> Optional[str]:
@@ -3814,9 +4139,15 @@ def part_map(fl, path) -> Optional[str]:
         return f"_room_{fl.neighborhoods[path[1]].label}"
     if isinstance(fl, Floor10) and len(path) >= 2 and path[0] == "heats":
         return f"_heat{fl.heats[path[1]].number}"
+    if isinstance(fl, Floor8) and path:
+        # The deckmasters are in Phase 2's region, on its map.
+        suffix = {"phase2": "_phase2", "deckmasters": "_phase2", "no_key": "_phase3"}.get(path[0])
+        if suffix in dict(floor8_maps(fl)):
+            return suffix
     return None
 
 
+@_at_crew_level
 def map_hits(fl, suffix: str, boss_stairs: bool = True) -> List[HitArea]:
     """Where one of a floor's maps (named by its suffix, as floor_svgs names
     them) shows each part of the floor, in the order drawn: the map is drawn
@@ -3833,6 +4164,8 @@ def map_hits(fl, suffix: str, boss_stairs: bool = True) -> List[HitArea]:
             heat = next((h for h in fl.heats if f"_heat{h.number}" == suffix), None)
             if heat is not None:
                 render10_heat_svg(fl, heat)
+        elif isinstance(fl, Floor8) and suffix in dict(floor8_maps(fl)):
+            render8_svg(fl, dict(floor8_maps(fl))[suffix])
         elif not suffix:
             floor_svg(fl, boss_stairs)
         return _HITS.found
@@ -3991,15 +4324,19 @@ class Floor3:
     seed: int
     number: int = 3
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 def grid_level_range(rng, band, scaling: str, dist: int, max_dist: int) -> Tuple[int, int]:
     """A Floor 3 or 6 cell's mob levels: rising with its distance from the hub,
     or rolled anywhere in the floor's band."""
     lo, hi = band
     if scaling == "distance" and max_dist > 0:
-        c = lo + (dist / max_dist) * (hi - lo)
-        a = max(lo, int(round(c - 2)))
-        b = min(hi, int(round(c + 2)))
+        # Rounded as the band is written, so a crew's level moves a cell's
+        # levels whole (a half rounds to the even number, wherever it falls).
+        s = _CREW["shift"]
+        c = lo + (dist / max_dist) * (hi - lo) - s
+        a = max(lo, int(round(c - 2)) + s)
+        b = min(hi, int(round(c + 2)) + s)
         return (a, max(a, b))
     a = rng.randint(lo, hi - 2)
     return (a, min(hi, a + rng.randint(2, 4)))
@@ -4869,6 +5206,7 @@ class Floor4:
     seed: int
     number: int = 4
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     # One pick per withdrawal stage: {"symptom", "toll", "risen"}, from WITHDRAWAL.
     withdrawal: List[dict] = field(default_factory=list)
     last_day: List[str] = field(default_factory=list)
@@ -5920,6 +6258,7 @@ class Floor5:
     seed: int
     number: int = 5
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
     quests: List[Quest] = field(default_factory=list)           # by faction, in order
     achievements: List[list] = field(default_factory=list)      # the books' first
 
@@ -6333,9 +6672,9 @@ F6_RULES = [
     "Grace period: hunters are locked in Zockau for the first 30 hours, then released.",
     "Parties cap at 30. Larger groups are split automatically. Guilds are available.",
     "Stairwells have no timing restriction. One is unguarded in Zockau's park; others are hidden in the valley or sit near city-tier mobs.",
-    "Hunters start at Level 50, can die for real, and drop a Hunter Hand trophy. They earn a scalp for every crawler they kill.",
+    "Hunters start at Level {hunter_level}, can die for real, and drop a Hunter Hand trophy. They earn a scalp for every crawler they kill.",
     "Hunters carry the same gear and spells crawlers do. Offworld tech is contraband: what a party has, it smuggled in.",
-    "Settlement guards are Level 95 Funeral Bells. Same law as Floor 3: don't touch the NPCs where a guard can see.",
+    "Settlement guards are Level {guard_level} Funeral Bells. Same law as Floor 3: don't touch the NPCs where a guard can see.",
     "A wall of thorns advances across the floor as the timer runs down. Nothing behind it survives.",
 ]
 
@@ -6402,7 +6741,7 @@ class Generator6(Generator3):
         for c in base.cells:
             if isinstance(c, Settlement):
                 c.race = self.rng.choice(JUNGLE_RACES)
-                c.guard_level = 95
+                c.guard_level = FLOOR6_CFG["guard_level"]["xl"]
 
         def put(new):
             """Put a settlement in a cell, over whatever was there. A boss that
@@ -6421,7 +6760,7 @@ class Generator6(Generator3):
         zpos = (0, n // 2)
         old = grid[zpos]
         z = Settlement(idx=old.idx, label=old.label, name="Zockau", size="xl", row=0, col=zpos[1],
-                       race="Ursine", guard_level=95, tutorial_guild=False,
+                       race="Ursine", guard_level=FLOOR6_CFG["guard_level"]["xl"], tutorial_guild=False,
                        shops=["outfitter (hunters only)", "trophy broker", "pub strip"],
                        race_guilds=[], class_guilds=[], club=True, quests=[], distance=old.distance, hostile=True)
         put(z)
@@ -6434,7 +6773,7 @@ class Generator6(Generator3):
         south = self.make_settlement(old.idx, old.label, spos[0], spos[1], "xl", old.distance,
                                      name=old.name if isinstance(old, Settlement) else None)
         south.race = self.rng.choice(JUNGLE_RACES)
-        south.guard_level = 95
+        south.guard_level = FLOOR6_CFG["guard_level"]["xl"]
         put(south)
         towns = [c for c in base.cells if isinstance(c, Settlement) and not c.hostile]
         region_names = [c.name for c in base.cells if isinstance(c, Region)]
@@ -6690,6 +7029,8 @@ def render6(fl: Floor6) -> str:
     o.append("## Floor Rules")
     o.append("")
     for r in F6_RULES:
+        r = (r.replace("{hunter_level}", str(FLOOR6_CFG["hunter_level"]))
+             .replace("{guard_level}", str(FLOOR6_CFG["guard_level"]["xl"])))
         o.append(f"- {r}")
     o.append("")
     o.append("## Layout")
@@ -6839,7 +7180,7 @@ def render6_svg(fl: Floor6) -> str:
                 o += _mayor_svg(c, i, x, y + 96)
             else:
                 o.append(_text(x + 10, y + 48, f"{c.size.upper()} settlement — {c.race}", size=12))
-                o.append(_text(x + 10, y + 64, "Funeral Bells L95  •  inn" + ("  •  guild" if c.tutorial_guild else ""), size=11, fill="#444"))
+                o.append(_text(x + 10, y + 64, f"Funeral Bells L{c.guard_level}  •  inn" + ("  •  guild" if c.tutorial_guild else ""), size=11, fill="#444"))
                 clubs = [n for n, on in (("Desperado", c.club), ("Vanquisher", c.club_vanquisher)) if on]
                 if clubs:
                     o.append(_text(x + 10, y + 130, "Clubs: " + ", ".join(clubs), size=11, weight="bold", fill="#1f4a7a"))
@@ -6923,11 +7264,20 @@ def render6_svg(fl: Floor6) -> str:
 # ===========================================================================
 
 FLOOR7_CFG = {
-    "mob_band": (45, 65),               # what a tube's ordinary mobs run
+    "mob_band": (45, 78),               # what the tubes' ordinary mobs run, the whole course
+    # How that climbs: the band of a tube out of the chute, and of one out of
+    # the last row, with the rows between in step. A party is expected at 65
+    # to 73, so the first rows are under it and the last ones over.
+    "mob_climb": ((45, 55), (66, 78)),
     "elite_bonus": 8,                   # an elite corridor's mobs, over the band
-    # A boss corridor's boss, by its threat level: the tiers from borough up.
-    "boss_tier": {5: "borough", 6: "city", 7: "county", 8: "state", 9: "country"},
-    "boss_level": {"borough": 70, "city": 78, "county": 85, "state": 92, "country": 99},
+    # A boss corridor's boss, by its threat level: neighborhood up to the
+    # floor's own.
+    "boss_tier": {5: "neighborhood", 6: "borough", 7: "city", 8: "county", 9: "floor"},
+    "boss_level": {"neighborhood": 66, "borough": 70, "city": 78, "county": 85, "floor": 99},
+    # The boss corridors a row may hold, by its stage of the course: the chute
+    # and the first rows neighborhood and borough, the middle borough to county,
+    # the last rows city to the floor's own. See boss_stage.
+    "boss_stages": [[5, 6], [6, 7, 8], [7, 8, 9]],
     "pace_kmh": 5,                      # walking pace: 5 km/h, 3 mph
     # How far a tube runs, as a share of the floor's walking distance (the
     # countdown at pace), by threat level: a zero tube about half the floor, a
@@ -6940,6 +7290,21 @@ FLOOR7_CFG = {
     # boss corridor takes one at a time and opens again when the boss or the
     # party is dead.
     "uses": {0: 1, 1: 2, 2: 3, 3: 4, 4: 5},
+    # Hours a tube stays shut behind a party, by threat level: the higher, the
+    # longer. A boss corridor's run from the end of its fight.
+    "hold": {0: 1, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 8, 8: 10, 9: 12},
+    # How often a fight or a boss corridor is shut when the party reaches it,
+    # by where they started in the pack: a party went in just ahead of them.
+    "shut_chance": {"front": 0.0, "middle": 0.2, "back": 0.4},
+    # The janitor mob, a swarm that fills every tube behind the race: the level
+    # it starts at and the levels a day it grows on what the race leaves; the
+    # hour it comes down the chute; its speed as a share of the pace; how many
+    # hours off its front is noticed; the share of its health that breaks it
+    # off a party, and the hours that buys; the levels a boss left dead or a
+    # crawler eaten adds; and its stat points a level, a floor boss's, since
+    # it is thousands of mobs and not one.
+    "pursuer": {"level": 40, "per_day": 12, "head_start": 12, "pace": 0.5, "signs_at": 4,
+                "break": 0.25, "rally": 3, "fed_boss": 2, "fed_crawler": 5, "points": 9},
     "zero_tube_chance": 0.75,           # a hub's slowest tube is a zero tube this often
     # What a pitstop has, each rolled on its own per hub.
     "pitstop": {"safe_room": 0.75, "shop": 0.6, "guild": 0.2, "desperado": 0.25, "vanquisher": 0.25},
@@ -6949,8 +7314,6 @@ FLOOR7_CFG = {
 SIZE7_CFG = {"small": {"choices": 3, "times": 5, "days": 6, "hubs": 3},
              "medium": {"choices": 5, "times": 7, "days": 9, "hubs": 3},
              "large": {"choices": 7, "times": 9, "days": 12, "hubs": 4}}
-# Which boss corridors a hub leans to: borough most often, country rarely.
-BOSS_LEVEL_WEIGHTS = {5: 5, 6: 4, 7: 3, 8: 2, 9: 1}
 
 
 @dataclass
@@ -6988,6 +7351,21 @@ class Hub:
 
 
 @dataclass
+class Pursuer:
+    """Floor 7's janitor mob: a swarm that comes down the chute behind the race
+    and fills every tube, on a clock of its own (swarm_clock). Something to
+    run from: a party can break out of it, never kill it, and it grows with
+    everything it eats. See pursuer_section."""
+    name: str
+    form: str
+    tell: str                      # what the party notices when it is close
+    caught: str                    # what it does when it catches them
+    shake: str                     # what buys hours on it
+    level: int                     # when it starts; it grows by the day
+    head_start: int                # the hour of the countdown it comes down the chute
+
+
+@dataclass
 class Floor7:
     size: str
     name: str
@@ -7000,6 +7378,8 @@ class Floor7:
     seed: int
     number: int = 7
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
+    pursuer: Optional[Pursuer] = None
 
 
 class Generator7:
@@ -7041,7 +7421,7 @@ class Generator7:
         tier = self.cfg["boss_tier"][level]
         adj, noun = mob_words(self.rng, 1)
         name = self.namer.name(noun)
-        lo, hi = {"borough": (15, 30), "city": (30, 60)}.get(tier, (60, 100))
+        lo, hi = {"neighborhood": (8, 15), "borough": (15, 30), "city": (30, 60)}.get(tier, (60, 100))
         for _ in range(200):
             sz = self.rng.randint(lo, hi)
             form = self.rng.choice(BOSS_FORMS).format(
@@ -7053,22 +7433,51 @@ class Generator7:
         return Boss(name, tier, self.cfg["boss_level"][tier], form,
                     boss_mechanics(self.mech_decks, tier), self.corridors.draw(), False)
 
-    def band(self, elite: bool = False) -> Tuple[int, int]:
-        lo, hi = self.cfg["mob_band"]
+    def band(self, leg: int, elite: bool = False) -> Tuple[int, int]:
+        """A tube's mob levels: a few levels out of its row's band (row_band)."""
+        lo, hi = row_band(leg, self.sc["times"])
         a = self.rng.randint(lo, hi - 4)
         b = a + self.rng.randint(2, 4)
         bonus = self.cfg["elite_bonus"] if elite else 0
         return (a + bonus, b + bonus)
 
-    def levels(self) -> List[int]:
+    def bosses_per_hub(self) -> int:
+        return 1 if self.sc["choices"] < 7 else 2
+
+    def deal_bosses(self, leg: int, hubs: int) -> List[List[int]]:
+        """The boss corridors of one row, hub by hub, as threat levels: from the
+        ones the row's stage of the course allows (boss_stage), dealt so the row
+        repeats a tier only once it has used every one it can hold, and no hub
+        offers the same tier twice."""
+        allowed = boss_stage(leg, self.sc["times"])
+        pile, out = [], []
+        for _ in range(hubs):
+            mine = []
+            for _ in range(self.bosses_per_hub()):
+                if not pile:
+                    pile = list(allowed)
+                    self.rng.shuffle(pile)
+                pick = next((x for x in reversed(pile) if x not in mine), None)
+                if pick is None:              # the rest of the deal is this hub's already
+                    fresh = list(allowed)
+                    self.rng.shuffle(fresh)
+                    pile = fresh + pile
+                    pick = next((x for x in reversed(pile) if x not in mine), pile[-1])
+                pile.reverse()
+                pile.remove(pick)             # the last of it, the one picked
+                pile.reverse()
+                mine.append(pick)
+            out.append(mine)
+        return out
+
+    def levels(self, bosses: List[int]) -> List[int]:
         """The threat levels of one hub's tubes, slowest first: a slow tube, a
-        fight and a boss corridor at the least, and more of each as the size
-        allows, so every hub is the same choice -- the long way, the fight, or
-        the boss. The slowest is usually a zero tube."""
+        fight and a boss corridor (dealt for its row) at the least, and more of
+        each as the size allows, so every hub is the same choice -- the long
+        way, the fight, or the boss. The slowest is usually a zero tube."""
         n = self.sc["choices"]
-        bosses = 1 if n < 7 else 2
-        fights = min(2, (n - bosses) // 2)
-        slow = n - bosses - fights
+        fights = min(2, (n - len(bosses)) // 2)
+        slow = n - len(bosses) - fights
         out = []
         pool = [0, 1, 2]
         first = 0 if self.rng.random() < self.cfg["zero_tube_chance"] else self.rng.choice([1, 2])
@@ -7085,14 +7494,9 @@ class Generator7:
             if pick in pool:
                 pool.remove(pick)
             out.append(pick)
-        pool = list(BOSS_LEVEL_WEIGHTS)
-        for _ in range(bosses):
-            pick = self.rng.choices(pool, weights=[BOSS_LEVEL_WEIGHTS[p] for p in pool])[0]
-            pool.remove(pick)
-            out.append(pick)
-        return sorted(out)
+        return sorted(out + list(bosses))
 
-    def make_tube(self, level: int, to: str) -> Tube:
+    def make_tube(self, level: int, to: str, leg: int = 0) -> Tube:
         lo, hi = self.cfg["share"][level if level < 5 else "boss"]
         km = max(1, int(round(self.rng.uniform(lo, hi) * self.km)))
         t = Tube(f"Lv {level} → {to}", level, to, km, self.cfg["uses"].get(level, 0))
@@ -7103,7 +7507,7 @@ class Generator7:
             t.puzzle, t.puzzle_note = p["q"], p["note"]
         elif level in (2, 3, 4):
             t.mob = self.make_mob(elite=level == 3)
-            t.level_range = self.band(elite=level == 3)
+            t.level_range = self.band(leg, elite=level == 3)
             if level == 3:
                 t.note = self.elite_marks.draw()
             if level == 4:
@@ -7129,18 +7533,216 @@ class Generator7:
             rows.append(row)
         for leg, row in enumerate(rows):
             ahead = [h.label for h in rows[leg + 1]] if leg + 1 < len(rows) else ["Exit"]
-            for hub in row:
+            for hub, bosses in zip(row, self.deal_bosses(leg, len(row))):
                 # Every tube out comes out in a different hub ahead while there
                 # are hubs to spare, so every hub ahead is reachable from every
                 # hub behind; then the tubes are dealt their threats, slowest
                 # first.
                 order = self.rng.sample(ahead, len(ahead))
                 dests = [order[i % len(order)] for i in range(n)]
-                hub.tubes = [self.make_tube(level, to) for level, to in zip(self.levels(), dests)]
+                hub.tubes = [self.make_tube(level, to, leg)
+                             for level, to in zip(self.levels(bosses), dests)]
         position = self.rng.choices(["front", "middle", "back"], weights=[1, 2, 1])[0]
         return Floor7(size=self.size, name="The Great Race", days=self.days, choices=n, times=times,
                       position=position, hubs=[h for row in rows for h in row],
                       achievements=[list(a) for a in ACHIEVEMENTS7], seed=self.seed)
+
+
+def boss_stage(leg: int, times: int) -> List[int]:
+    """The boss corridors' threat levels a row of the course may hold. The
+    course runs in thirds -- the first neighborhood and borough, the middle
+    borough to county, the last city to the floor's own -- and the chute and
+    row 1 are always in the first."""
+    stages = FLOOR7_CFG["boss_stages"]
+    stage = 0 if leg < 2 else min(len(stages) - 1, leg * len(stages) // max(1, times))
+    return list(stages[stage])
+
+
+def boss_stage_words(levels: List[int]) -> str:
+    """ "Lv 6–8 (borough, city or county)" """
+    tiers = [FLOOR7_CFG["boss_tier"][lv] for lv in levels]
+    return (f"Lv {levels[0]}–{levels[-1]} ({', '.join(tiers[:-1])} or {tiers[-1]})"
+            if len(levels) > 1 else f"Lv {levels[0]} ({tiers[0]})")
+
+
+def boss_stages_text(times: int) -> str:
+    """How the boss corridors climb along a course of so many rows."""
+    spans = []
+    for leg in range(times):
+        levels = boss_stage(leg, times)
+        if spans and spans[-1][0] == levels:
+            spans[-1][2] = leg
+        else:
+            spans.append([levels, leg, leg])
+
+    def rows(a, b):
+        if a == 0:
+            return "in the chute" if b == 0 else ("in the chute and row 1" if b == 1
+                                                  else f"from the chute to row {b}")
+        return f"in row {a}" if a == b else (f"in rows {a} and {b}" if b == a + 1
+                                             else f"in rows {a} to {b}")
+    said = "; ".join(f"{boss_stage_words(levels)} {rows(a, b)}" for levels, a, b in spans)
+    return (f"Boss corridors climb with the course: {said}. A row's boss corridors repeat a tier "
+            f"only once they've used every one the row can hold, and no hub offers the same tier "
+            f"twice.")
+
+
+def row_band(leg: int, times: int) -> Tuple[int, int]:
+    """The levels a row's ordinary mobs run, the chute being row 0: FLOOR7_CFG's
+    mob_climb from its first band to its last, in even steps. An elite
+    corridor's run elite_bonus higher."""
+    (a0, b0), (a1, b1) = FLOOR7_CFG["mob_climb"]
+    f = leg / max(1, times - 1)
+    s = _CREW["shift"]      # rounded as written, so a crew's level moves a row whole
+    return (int(round(a0 - s + (a1 - a0) * f)) + s, int(round(b0 - s + (b1 - b0) * f)) + s)
+
+
+def mob_climb_text(times: int) -> str:
+    (a0, b0), (a1, b1) = row_band(0, times), row_band(times - 1, times)
+    return (f"Mobs climb with the course too: Level {a0}–{b0} in the tubes out of the chute, "
+            f"{a1}–{b1} in the ones out of the last row, and an elite corridor's run "
+            f"{FLOOR7_CFG['elite_bonus']} higher.")
+
+
+def tube_hold(t: Tube) -> int:
+    """Hours a tube stays shut behind a party; a boss corridor's, after the fight."""
+    hold = FLOOR7_CFG["hold"]
+    return hold.get(t.threat, max(hold.values()))
+
+
+def hour_day(hour: int) -> str:
+    """ "day 2" for hour 30 of a countdown."""
+    return f"day {hour // 24 + 1}"
+
+
+def swarm_clock(fl: Floor7) -> dict:
+    """The hour of the countdown the janitors' front reaches every hub, and the
+    exit ("Exit"), by hub label. They come down the chute at their head start
+    and go down every tube at once, as a crawler would but for the uses: a
+    tube's mouth holds them for the hours it stays shut, and they walk it at
+    their share of the pace. A hub is theirs by the shortest way into it, which
+    is nearly always a boss corridor."""
+    p = fl.pursuer
+    clock = {fl.hubs[0].label: p.head_start if p else 0} if fl.hubs else {}
+    for h in fl.hubs:                              # in row order: a tube only leads on
+        for t in h.tubes:
+            out = tube_swarm(fl, h, t, clock)[1]
+            clock[t.to] = min(clock.get(t.to, out), out)
+    return clock
+
+
+def tube_swarm(fl: Floor7, hub: Hub, t: Tube, clock: Optional[dict] = None) -> Tuple[int, int]:
+    """The hours the janitors' front goes into a tube and comes out of it."""
+    clock = swarm_clock(fl) if clock is None else clock
+    went_in = clock[hub.label] + tube_hold(t)
+    return went_in, went_in + int(round(tube_hours(t) / FLOOR7_CFG["pursuer"]["pace"]))
+
+
+def tube_shut(fl: Floor7, hub: Hub, t: Tube) -> int:
+    """Hours until a fight or boss corridor opens, if a party went into it just
+    ahead of this one; 0 if it is open (or closed for good: see tube_closed).
+    Rolled per tube from the floor's seed, at the odds of the party's place in
+    the pack, so a change of place changes what is shut and nothing else."""
+    if t.threat < 3 or tube_closed(fl, hub, t):
+        return 0
+    k = next((i for i, x in enumerate(hub.tubes) if x is t), 0)
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|shut|{hub.label}|{k}")
+    roll, hours = rng.random(), rng.randint(1, tube_hold(t))
+    return hours if roll < FLOOR7_CFG["shut_chance"].get(fl.position, 0) else 0
+
+
+def add_pursuer(fl) -> None:
+    """Deal a Floor 7 its janitor mob. On a stream of its own after the floor
+    is built, so nothing else moved, and a floor file from before it gets the
+    one a fresh build of its seed would."""
+    if not isinstance(fl, Floor7) or fl.pursuer is not None:
+        return
+    c = FLOOR7_CFG["pursuer"]
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|pursuer")
+    p = rng.choice(PURSUERS)
+    fl.pursuer = Pursuer(p["name"], p["form"], p["tell"], p["caught"], p["shake"],
+                         c["level"], c["head_start"])
+
+
+def pursuer_build(p: Pursuer) -> MobBuild:
+    """The swarm's stat block at the level it starts: a mob, not a boss, but on
+    a floor boss's points, being thousands of mobs."""
+    return build_mob(p.name, p.level, "mob", where="every tube, behind the race",
+                     kind_from=p.form, description=f"Janitor mob. {p.form}", default_kind="brute",
+                     sentence=True, well_built=True, per_level=FLOOR7_CFG["pursuer"]["points"])
+
+
+def pursuer_health(p: Pursuer, level: int) -> int:
+    """Its health at a level: its build's Constitution, grown in step."""
+    base, con = MOB_BUILDS["base"], pursuer_build(p).stats["CON"]
+    grown = base + int(round((con - base) * level / max(1, p.level)))
+    return grown * CRAWLER_STATS["knobs"]["hp_per_con"]
+
+
+def pursuer_days(fl: Floor7) -> List[Tuple[int, int, int]]:
+    """Day by day: the swarm's level on what the race leaves it, and the health
+    it takes to break it off a party."""
+    c, p = FLOOR7_CFG["pursuer"], fl.pursuer
+    out = []
+    for day in range(1, fl.days + 1):
+        level = p.level + c["per_day"] * (day - 1)
+        out.append((day, level, int(round(pursuer_health(p, level) * c["break"]))))
+    return out
+
+
+def pursuer_section(fl: Floor7) -> List[str]:
+    """The janitors: their clock, what being in them is, and how they grow."""
+    p = fl.pursuer
+    if not p:
+        return []
+    c = FLOOR7_CFG
+    k = c["pursuer"]
+    speed = "half the pace" if k["pace"] == 0.5 else f"{k['pace']:.0%} of the pace"
+    clock = swarm_clock(fl)
+    last = max(h.leg for h in fl.hubs)
+    reach = min(clock[h.label] for h in fl.hubs if h.leg == last)
+    o = [
+        "## The Janitors", "",
+        "This floor's janitor mob is a swarm, and it doesn't wait for the race to end. It comes "
+        "down the chute behind the pods and fills every tube, eating what the race leaves, and it "
+        "grows on it.", "",
+        f"- **What it is:** {p.name}: {p.form}. A janitor mob, Level {p.level} when it starts; one "
+        f"mob with one health bar, however many tubes it's in. Nothing kills it.",
+        f"- **Its clock:** it comes down the chute at hour {p.head_start} and goes down every tube "
+        f"at once, by a crawler's rules but for one: a tube's mouth holds it for the hours that "
+        f"tube stays shut, it goes one way, and it never uses a tube up. It moves at {speed} "
+        f"({c['pace_kmh'] * k['pace']:g} km/h) and never stops. Each hub's line gives the hour "
+        f"its front gets there, and each tube's the hours it goes in and comes out.",
+        f"- **Behind the front:** everything the front has passed is the swarm. It takes the "
+        f"shortest way into every hub, so it's in the last row by hour {reach} and at the exit "
+        f"portals by hour {clock['Exit']}, and the far end of a long tube is mostly in it days "
+        f"before anyone walking that tube is: the hub's hour says. Come out of a tube after the "
+        f"hub's hour and you come out into it.",
+        f"- **Signs:** {p.tell} The party notices when the front is {k['signs_at']} hours off or "
+        f"less.",
+        f"- **In it:** {p.caught}",
+        f"- **Breaking out:** take a quarter of its health off it and it falls back from round "
+        f"you for {k['rally']} hours, then closes in again. A break is a way out, not a wound: "
+        f"the swarm loses nothing by it. The table has the health by day."
+        if k["break"] == 0.25 else
+        f"- **Breaking out:** take {k['break']:.0%} of its health off it and it falls back from "
+        f"round you for {k['rally']} hours, then closes in again. A break is a way out, not a "
+        f"wound: the swarm loses nothing by it. The table has the health by day.",
+        "- **Getting ahead of it:** it's slower than you are. Its front is somewhere ahead; walk "
+        "through to it, breaking out as you go, and past the front the glass is clear until it "
+        "catches up.",
+        "- **Safe rooms:** it can't come into a safe room, a club or a guild hall, and it doesn't "
+        "leave the door.",
+        f"- **It feeds:** it grows {k['per_day']} levels a day on what the race leaves behind. "
+        f"What your party leaves is on top of that, for good: {k['fed_boss']} levels for every "
+        f"boss left dead in its corridor, and {k['fed_crawler']} for every crawler it eats.",
+        f"- **Shaking it:** {p.shake}",
+        "- **The end of it:** it doesn't follow through the exit portals, and that's the only "
+        "end it has.", "",
+        "| Day | Level | Health to break out |",
+        "|---:|---:|---:|"]
+    o += [f"| {day} | {level} | {health:,} |" for day, level, health in pursuer_days(fl)]
+    return o + [""]
 
 
 def tube_closed(fl: Floor7, hub: Hub, t: Tube) -> bool:
@@ -7162,12 +7764,14 @@ def position_text(fl: Floor7) -> str:
     where = fl.position if fl.position in ("front", "back") else "middle"
     if where == "front":
         return "the front of the pack. Every tube is open when you reach it."
+    shut = (" Now and then a fight or a boss corridor is shut for a few hours when you get there: "
+            "a party went in just ahead of you.")
     if where == "back":
         return (f"the back of the pack. Every zero tube is closed before you reach it, and so "
                 f"are the puzzle tubes of the first {half} rows: the crawlers ahead of you used "
-                f"them up.")
+                f"them up.{shut}")
     return (f"the middle of the pack. By the time you reach a hub in the first {half} rows its "
-            f"zero tube is closed: the crawlers ahead of you used it.")
+            f"zero tube is closed: the crawlers ahead of you used it.{shut}")
 
 
 def pitstop_parts(h: Hub, short: bool = False) -> List[str]:
@@ -7201,8 +7805,9 @@ def tube_length(t: Tube) -> str:
 
 def tube_uses(t: Tube) -> str:
     if t.boss or t.uses <= 0:
-        return "one party at a time; it reopens when the boss or the party is dead, and the boss respawns"
-    return f"{t.uses} use{'' if t.uses == 1 else 's'}"
+        return (f"one party at a time; it stays shut {tube_hold(t)} h after the boss or the party "
+                f"is dead, then the boss respawns and it opens")
+    return f"{t.uses} use{'' if t.uses == 1 else 's'}, shut {tube_hold(t)} h behind each"
 
 
 def tube_short(t: Tube) -> str:
@@ -7226,8 +7831,15 @@ def tube_lines(fl: Floor7, hub: Hub, t: Tube, indent: str = "  ") -> List[str]:
         head += " and then the puzzle"
     elif t.boss:
         head += " and then the fight"
-    head += f", {tube_uses(t)}."
-    closed = " **Closed when you arrive.**" if tube_closed(fl, hub, t) else ""
+    head += f", {tube_uses(t)}"
+    if fl.pursuer:
+        went_in, came_out = tube_swarm(fl, hub, t)
+        head += f"; janitors in at hour {went_in}, out at hour {came_out}"
+    head += "."
+    wait = tube_shut(fl, hub, t)
+    closed = (" **Closed when you arrive.**" if tube_closed(fl, hub, t) else
+              f" **Shut when you arrive: a party went in ahead of you, and it opens in {wait} h.**"
+              if wait else "")
     o = []
     if t.boss:
         b = t.boss
@@ -7277,6 +7889,12 @@ def render7(fl: Floor7) -> str:
              f"{hours * pace:,} km of walking; every tube's hours are at that pace, with its "
              f"fight or puzzle on top.")
     o.append(f"- **Your start:** {position_text(fl)}")
+    clock = swarm_clock(fl) if fl.pursuer else {}
+    if fl.pursuer:
+        o.append(f"- **Janitor mob:** {fl.pursuer.name} (Level {fl.pursuer.level}, and growing): "
+                 f"a swarm that comes down the chute at hour {fl.pursuer.head_start} and fills "
+                 f"every tube. Its front is at the exit portals by hour {clock['Exit']}. See "
+                 f"[The Janitors](#the-janitors).")
     if zeros:
         o.append(f"- **The zero tubes:** {min(t.km for t in zeros)}–{max(t.km for t in zeros)} km each "
                  f"({min(tube_hours(t) for t in zeros)}–{max(tube_hours(t) for t in zeros)} hours at "
@@ -7293,14 +7911,21 @@ def render7(fl: Floor7) -> str:
     o.append("")
     o.append("Every tube's label says which it is.")
     o.append("")
-    o.append("| Lv | What's in it | How far | Uses |")
-    o.append("|---:|---|---|---|")
+    o.append("| Lv | What's in it | How far | Shut behind a party | Uses |")
+    o.append("|---:|---|---|---|---|")
     for level, what, how_long in THREAT_LEVELS:
-        o.append(f"| {level} | {what} | {how_long} | {c['uses'].get(int(level), 0)} |")
+        o.append(f"| {level} | {what} | {how_long} | {c['hold'][int(level)]} h | "
+                 f"{c['uses'].get(int(level), 0)} |")
     tiers = ", ".join(f"{lv} {tier}" for lv, tier in c["boss_tier"].items())
-    o.append(f"| 5–9 | A boss, by tier: {tiers}. | short: the fight | one party at a time; it "
-             f"reopens when the boss or the party is dead, and the boss respawns |")
+    held = ", ".join(f"{c['hold'][lv]}" for lv in c["boss_tier"])
+    o.append(f"| 5–9 | A boss, by tier: {tiers}. | short: the fight | {held} h by tier, from the "
+             f"end of the fight | one party at a time; the boss respawns when it opens |")
     o.append("")
+    o.append(boss_stages_text(fl.times))
+    o.append("")
+    o.append(mob_climb_text(fl.times))
+    o.append("")
+    o.extend(pursuer_section(fl))
     o.append("## The Course")
     o.append("")
     odds = c["pitstop"]
@@ -7319,14 +7944,27 @@ def render7(fl: Floor7) -> str:
             o.append("")
             for note in POD_NOTES:
                 o.append(f"- {note}")
+            if fl.pursuer:
+                o.append(f"- **Janitors:** down the chute at hour {clock['Start']}.")
         else:
             o.append(f"### Row {leg}")
+            o.append("")
+            o.append(f"Boss corridors in this row: {boss_stage_words(boss_stage(leg, fl.times))}.")
+            o.append("")
+            lo, hi = row_band(leg, fl.times)
+            bonus = c["elite_bonus"]
+            o.append(f"Mobs in this row's tubes: Level {lo}–{hi}, and its elites "
+                     f"{lo + bonus}–{hi + bonus}.")
             o.append("")
         for h in rows[leg]:
             if leg:
                 o.append(f"#### {h.label}. {h.name}")
                 o.append("")
                 o.append(f"- **Pitstop:** {pitstop_text(h)}.")
+                if fl.pursuer:
+                    late = ", after the floor has ended" if clock[h.label] >= hours else ""
+                    o.append(f"- **Janitors:** their front is here at hour {clock[h.label]} "
+                             f"({hour_day(clock[h.label])}{late}).")
             o.append("- **Tubes out:**")
             for t in h.tubes:
                 o += tube_lines(fl, h, t)
@@ -7366,7 +8004,7 @@ def render7_svg(fl: Floor7) -> str:
     CH = 76 + 15 * n
     RP = CH + 34
     W = max(800, PAD * 2 + PITCH * widest - (PITCH - CW))
-    H = HEADER + PAD + RP * (len(legs) + 1) + 70
+    H = HEADER + PAD + RP * (len(legs) + 1) + 88 + (18 if fl.pursuer else 0)
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" font-family="Helvetica, Arial, sans-serif">',
          f'<rect width="{W}" height="{H}" fill="#f6f2ea"/>',
          _text(PAD, 32, f"Floor 7 — {fl.name}", size=22, weight="bold"),
@@ -7382,6 +8020,7 @@ def render7_svg(fl: Floor7) -> str:
         for k, h in enumerate(row):
             at[h.label] = (x0 + k * PITCH, y)
     at["Exit"] = ((W - CW) / 2, HEADER + PAD + len(legs) * RP)
+    clock = swarm_clock(fl) if fl.pursuer else {}
     # The tubes, as lines under the cards: one to each hub a card's tubes reach.
     for h in fl.hubs:
         x, y = at[h.label]
@@ -7399,6 +8038,9 @@ def render7_svg(fl: Floor7) -> str:
         o.append(f'<rect x="{x:.1f}" y="{y}" width="{CW}" height="{CH}" fill="{fill}" stroke="{stroke}" stroke-width="2"/>')
         _hit(("hubs", i), "rect", x, y, CW, CH)
         o.append(_text(x + 10, y + 22, h.label, size=16, weight="bold"))
+        if fl.pursuer:
+            o.append(_text(x + CW - 4, y + CH + 12, f"janitors: hour {clock[h.label]}", size=10,
+                           anchor="end", fill="#8a1a1a"))
         o.append(_text(x + 18 + 9 * len(h.label), y + 22, _fit(h.name, 24), size=12, weight="bold"))
         # What it has, on two lines at most.
         lines, line = [], ""
@@ -7415,6 +8057,9 @@ def render7_svg(fl: Floor7) -> str:
             closed = tube_closed(fl, h, t)
             color = TUBE_COLORS["closed" if closed else tube_band(t)]
             uses = "reopens" if t.boss or t.uses <= 0 else f"×{t.uses}"
+            wait = tube_shut(fl, h, t)
+            if wait:
+                uses = f"shut {wait}h"
             o.append(_text(x + 10, ly, _fit(f"Lv {t.threat} → {t.to}  {t.km} km  {uses}  {tube_short(t)}", 40),
                            size=10, fill=color, style="text-decoration:line-through" if closed else ""))
             _hit(("hubs", i, "tubes", j), "rect", x + 6, ly - 11, CW - 12, 14)
@@ -7423,11 +8068,22 @@ def render7_svg(fl: Floor7) -> str:
     o.append(f'<rect x="{ex:.1f}" y="{ey}" width="{CW}" height="54" fill="#222"/>')
     o.append(_text(ex + CW / 2, ey + 24, "EXIT PORTALS", size=14, weight="bold", anchor="middle", fill="#fff"))
     o.append(_text(ex + CW / 2, ey + 42, "no stairs, no doors; they pull", size=10, anchor="middle", fill="#ddd"))
+    if fl.pursuer:
+        o.append(_text(ex + CW - 4, ey + 54 + 12, f"janitors: hour {clock['Exit']}", size=10,
+                       anchor="end", fill="#8a1a1a"))
     ky = ey + 54 + 28
     o.append(_text(PAD, ky, "Green: slow tubes (Lv 0–2).  Amber: fights (Lv 3–4).  Red: boss corridors "
                    "(Lv 5–9).  Struck through: closed when you arrive.", size=11))
     o.append(_text(PAD, ky + 18, f"Each line: level → where it comes out, km (at {FLOOR7_CFG['pace_kmh']} km/h), "
                    "parties it takes (×) or that it reopens, and what's in it. Rows run top to bottom.", size=11, fill="#555"))
+    o.append(_text(PAD, ky + 36, "Shut 3h: a party went in just ahead of you, and it opens in 3 hours.",
+                   size=11, fill="#555"))
+    if fl.pursuer:
+        p = fl.pursuer
+        o.append(_text(PAD, ky + 54, f"Janitors: {p.name} (Level {p.level}, and growing), a swarm in "
+                       f"every tube from hour {p.head_start}. Under a card: the hour its front gets there.",
+                       size=11, fill="#8a1a1a"))
+        _hit(("pursuer",), "rect", PAD, ky + 43, W - 2 * PAD, 15)
     o.append("</svg>")
     return "\n".join(o)
 
@@ -7446,12 +8102,64 @@ FLOOR8_CFG = {
     "deckmaster_levels": [40, 45, 50, 55, 60, 65, 70, 75, 80],
     "keymaster_level": 85,
     "unique_level": (90, 99),
+    "legendary_levels": {3: (78, 90), 2: (66, 72)},     # a Legendary's, by its ring
+    # What a creature is statted on in the Bestiary, by its card's rarity: its
+    # stat points a level (an ordinary mob elsewhere has 1, a crawler 3) and the
+    # COMBAT row it hits by. Every one hits as a mob does, one attack a round of
+    # an ordinary mob's die or an elite's, and the floor's multiplier does the
+    # rest: a rarer creature is stronger by its points. From Rare up none is
+    # poorly built.
+    "card_builds": {"Common": (2, "ordinary"), "Uncommon": (2, "elite"), "Rare": (3, "elite"),
+                    "Very Rare": (3, "elite"), "Mythic": (4, "elite"),
+                    "Legendary": (5, "elite"), "Unique": (9, "elite")},
+    # A creature's rung on the XP ladder, by its card's rarity: a Legendary a
+    # county boss's and a Unique a floor boss's, as their points are.
+    "card_xp": {"Common": 1, "Uncommon": 1, "Rare": 2, "Very Rare": 3, "Mythic": 4,
+                "Legendary": 5, "Unique": 8},
+    "well_built_from": "Rare",
+    # A totem deals this much more damage, in percent, to one of a bond its own
+    # bond is strong against.
+    "strong_bonus": 25,
+    # Cards of this rarity and rarer have a personality.
+    "personality_from": "Mythic",
+    # The boss tier a Legendary and a Unique count as in the Bestiary, which
+    # puts them in its table of bosses against a party. A Unique is a demigod in
+    # the books, so it has the points of the strongest thing there is.
+    "card_tiers": {"Legendary": "county", "Unique": "floor"},
     "key_km": (10, 15),
     "key_hours": 48,
     "squads_in_region": (60, 300),
+    "pace_kmh": 5,                      # on foot, as Floor 7's tubes are walked
+    # Phase 3, the race home, is the countdown's last four days. Fewer than half
+    # the region's squads have their key by then; every other squad is placed at
+    # a key-holder's door to block it. A rival squad without a key is at the
+    # party's own door this often, and a blocking squad's crawlers start
+    # somewhere in this band.
+    "phase3_days": 4,
+    "key_share": (0.25, 0.45),
+    "rival_at_door": 1 / 3,
+    "door_levels": (64, 78),
+    # Where a squad goes. Phase 1's region is the squad's own pick, from all
+    # over the Earth (293 regions in the books). Phase 2 offers it this many
+    # other regions ("at least two", the announcement says), and a squad with no
+    # key by Phase 3 is offered this many where key-holders are racing home. A
+    # key-holder's crawlers got past a keymaster, so they start higher than a
+    # blocker's.
+    "phase2_choices": 3,
+    "phase3_choices": (2, 3),
+    "holder_levels": (70, 84),
+    # A region's first safe room is this close to its starting structure, in km.
+    "safe_room_near_km": (4, 9),
 }
+# How far out each ring runs, as a share of the region's radius. The map draws
+# them there too.
+RING_SHARE8 = {1: 0.42, 2: 0.72, 3: 1.0}
 
-SIZE8_CFG = {"small": {"wedges": 4, "rivals": 2}, "medium": {"wedges": 6, "rivals": 4}, "large": {"wedges": 8, "rivals": 6}}
+# holders: the key-holding squads written up in the region a squad without a
+# key is sent to. safe_rooms: how many each region has.
+SIZE8_CFG = {"small": {"wedges": 4, "rivals": 2, "holders": 2, "safe_rooms": 2},
+             "medium": {"wedges": 6, "rivals": 4, "holders": 3, "safe_rooms": 4},
+             "large": {"wedges": 8, "rivals": 6, "holders": 4, "safe_rooms": 8}}
 
 F8_RULES = [
     "Squads are unbreakable, five crawlers at most. Each squad has six empty totem slots and must fill them before it can advance.",
@@ -7462,9 +8170,10 @@ F8_RULES = [
     "Utility cards target your own summoned totems. Snares only play while an enemy totem is out. Mystic cards act on squads, leaders, or decks.",
     "Consumable cards are gone the first time they're played, even in a practice arena. Cooldowns don't reset after practice.",
     "Totems can be stolen from other squads. At the start of Phase 2 every unplaced totem dissipates and a squad holds exactly six.",
-    "Phase 1 (14 days): explore, capture, build. Difficulty rises with distance from the starting structure.",
-    "Phase 2: ten numbered deckmasters seed the region, Level 40 to 80. From #4 on they have bodyguards. The first nine drop tokens; feed all nine to the vending machine to open the keymaster fight. The key opens only the stairwell next to your starting area and only for your squad.",
-    "Phase 3 starts at midnight on December 26th. Key-holders are dropped at a random point in their region and race home. Everyone else is placed at a key-holder's stairwell door to block it.",
+    "Every squad picked its region before the floor began, from 293 of them all over the Earth. Each region has two stairwells, and a squad starts by one of them.",
+    "Phase 1 (14 days): explore, capture, build. Difficulty rises with distance from the starting structure. No squad can leave its region.",
+    f"Phase 2: the squad is offered {FLOOR8_CFG['phase2_choices']} other regions and is sent to the one it picks. Ten numbered deckmasters seed it, Level {{dm_lo}} to {{dm_hi}}. From #4 on they have bodyguards. The first nine drop tokens; feed all nine to the vending machine to open the keymaster fight. The key opens only the stairwell by your Phase 1 start, back in your own region.",
+    f"Phase 3 starts at midnight on December 26th and runs the countdown's last {FLOOR8_CFG['phase3_days']} days. Key-holders are dropped at a random point in their own region and race home. Every squad without a key is offered {' or '.join(map(str, FLOOR8_CFG['phase3_choices']))} regions, and is placed at a key-holder's stairwell door in the one it picks: its only way down is to take that key.",
     "Every surviving squad keeps one T'Ghee card when the floor collapses.",
 ]
 
@@ -7475,6 +8184,8 @@ class TotemCard:
     rarity: str
     duration: str
     ability: str
+    bond: str = ""             # its bond, or its two ("Tide + Veil"): totems out together with the same, or paired ones, do more
+    personality: str = ""      # a Mythic or rarer totem's, by name; how it behaves once it is out
 
 
 @dataclass
@@ -7497,6 +8208,19 @@ class Zone8:
     key_km: Optional[int] = None
     unique: Optional[str] = None         # the region's local legend, in one outer zone
     unique_level: Optional[int] = None
+    # The cards its Legendary and the Unique flag into, dealt after the build.
+    legendary_card: Optional[TotemCard] = None
+    unique_card: Optional[TotemCard] = None
+
+
+@dataclass
+class SafeRoom8:
+    """A safe room in a Floor 8 region: what it is, and where, as a bearing
+    (degrees clockwise from north) and a distance from the starting structure.
+    The zone it is in follows from that."""
+    what: str
+    bearing: int
+    km: int
 
 
 @dataclass
@@ -7519,6 +8243,90 @@ class RivalSquad:
 
 
 @dataclass
+class BlockerSquad:
+    """A squad without a key, placed at the party's stairwell door when Phase 3
+    begins, with the six totems a squad holds from Phase 2 on."""
+    name: str
+    logo: str
+    crawlers: int                  # five at most
+    levels: Tuple[int, int]        # its crawlers', lowest to highest
+    totems: List[str]              # "Name [Rarity]", rarest first
+    tactic: str
+    rival: bool = False            # one of the rival squads written up with the floor
+
+
+@dataclass
+class RaceHome:
+    """Floor 8's Phase 3, the countdown's last days. A squad with its key is
+    dropped at a random point in the region and races home to the stairwell by
+    its own start, which the key opens for that squad alone; every other squad
+    is placed at a key-holder's door to block it."""
+    days: int                      # how long it runs: the countdown's last days
+    key_holders: int               # squads in the region with their key, under half
+    drop_bearing: int              # where the party is dropped: degrees clockwise from north,
+    drop_km: int                   # and km out from the starting structure
+    rival_keys: List[str]          # the rival squads that have their key
+    at_your_door: List[BlockerSquad] = field(default_factory=list)
+    no_key_door: str = ""          # from before a squad without a key had a region to go to
+
+
+@dataclass
+class Region8:
+    """A region of the floor other than the one the squad started in: where it
+    is sent for Phase 2, or, without a key, for Phase 3. A map of its own, the
+    same rings and wedges as the squad's own region, of another place's
+    folklore."""
+    archetype: str
+    place: str
+    structure: str
+    coastal: bool
+    wedges: int
+    zones: List[Zone8]
+    safe_rooms: List[SafeRoom8] = field(default_factory=list)
+
+
+@dataclass
+class Assault:
+    """Phase 2: the regions the squad is offered, the one it picks, and that
+    region. The deckmasters, the vending machine and the key are in its zones.
+    Change the choice and the region is dealt again."""
+    options: List[str]
+    choice: str
+    region: Optional[Region8] = None
+
+
+@dataclass
+class KeyHolder:
+    """A squad with its key, in the region a squad without one is sent to."""
+    name: str
+    logo: str
+    crawlers: int
+    levels: Tuple[int, int]
+    totems: List[str]              # "Name [Rarity]", rarest first
+    stairwell: str                 # "near" | "far": the one by its start, which its key opens
+    drop_bearing: int              # where it's dropped: degrees clockwise from north,
+    drop_km: int                   # and km out from the starting structure
+    blockers: int                  # squads placed at its door
+    plan: str
+
+
+@dataclass
+class NoKey:
+    """Phase 3 for a squad without a key: the regions it is offered, the one it
+    picks, that region and the key-holders racing home in it, whose door the
+    squad is placed at, and the squads placed there with it. Change the choice
+    and all of it is dealt again."""
+    options: List[str]
+    choice: str
+    region: Optional[Region8] = None
+    squads: int = 0                # squads in that region,
+    key_holders: int = 0           # and how many have their key
+    holders: List[KeyHolder] = field(default_factory=list)
+    door: str = ""                 # the key-holder whose door the squad is placed at
+    with_you: List[BlockerSquad] = field(default_factory=list)
+
+
+@dataclass
 class Floor8:
     size: str
     archetype: str
@@ -7536,12 +8344,17 @@ class Floor8:
     seed: int
     number: int = 8
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
+    race_home: Optional[RaceHome] = None     # Phase 3 with a key, dealt after the build
+    phase2: Optional[Assault] = None         # where Phase 2 is, dealt after the build
+    no_key: Optional[NoKey] = None           # Phase 3 without a key, dealt after the build
+    safe_rooms: List[SafeRoom8] = field(default_factory=list)    # the squad's own region's, dealt after the build
 
 
 class Generator8:
     FLOOR = 8
 
-    def __init__(self, size, seed, days, region=None):
+    def __init__(self, size, seed, days, region=None, place=None):
         self.rng = random.Random(f"floor{self.FLOOR}|{seed}")
         self.seed = seed
         self.size = size
@@ -7549,6 +8362,16 @@ class Generator8:
         self.sc = SIZE8_CFG[size]
         self.days_override = days
         self.region = region
+        # The squad's own pick of where to start: a place says which region.
+        self.place = None
+        if place:
+            self.place = find_place8(place)
+            if self.place is None:
+                raise MapgenError(f"no Floor 8 place is called {place!r}; --list-places names them all")
+            home = f8_places()[self.place]
+            if region in FOLKLORE and region != home:
+                raise MapgenError(f"{self.place} is in {home}, not {region}")
+            self.region = home
 
     def build(self) -> Floor8:
         c = self.cfg
@@ -7556,36 +8379,17 @@ class Generator8:
         arch = self.region if self.region in FOLKLORE else self.rng.choice(archetypes)
         fk = FOLKLORE[arch]
         place = self.rng.choice(fk["places"])
+        if self.place:
+            place = self.place
         coastal = self.rng.random() < 0.5
         W = self.sc["wedges"]
-        legends = fk["creatures"]["Legendary"][:]
-        self.rng.shuffle(legends)
-
         # The zones' creatures, the Unique and the rivals' totems are dealt after
         # the build, by add_creatures.
-        zones = []
-        for ring in (1, 2, 3):
-            lo, hi = c["ring_bands"][ring]
-            for w in range(W):
-                a = self.rng.randint(lo, hi - 4)
-                zones.append(Zone8(ring, w, f"R{ring}W{w + 1}", self.rng.choice(ENVIRONMENTS[str(ring)]),
-                                   (a, a + self.rng.randint(4, 6)), self.rng.choice(GHOST_HAZARDS)))
-        # Legendary creatures in the outer ring (about half the wedges) and one in ring 2.
-        outer = [z for z in zones if z.ring == 3]
-        self.rng.shuffle(outer)
-        for z, leg in zip(outer[: max(1, W // 2)], legends):
-            z.legendary = leg
-            z.legendary_level = self.rng.randint(78, 90)
-        mid = self.rng.choice([z for z in zones if z.ring == 2])
-        mid.legendary = legends[-1]
-        mid.legendary_level = self.rng.randint(66, 72)
+        zones = _deal_zones8(self.rng, W, fk)
 
-        # Stairwells: near (ring 1) and far (ring 3, opposite side).
-        near_w = self.rng.randrange(W)
-        far_w = (near_w + W // 2) % W
-        next(z for z in zones if z.ring == 1 and z.wedge == near_w).stairwell = "near"
-        next(z for z in zones if z.ring == 3 and z.wedge == far_w).stairwell = "far"
-
+        # The deckmasters, the vending machine and the key are dealt here as they
+        # always were, so a seed's rivals and loot stay what they were; add_phase2
+        # then lifts them out, into the region Phase 2 is fought in.
         # Deckmasters 1-9 rise outward; keymaster fight at the vending machine.
         dms = []
         for i, lvl in enumerate(c["deckmaster_levels"], start=1):
@@ -7610,6 +8414,59 @@ class Generator8:
                       days=self.days_override or c["days"], squads=self.rng.randint(*c["squads_in_region"]), wedges=W,
                       zones=zones, deckmasters=dms, keymaster_level=c["keymaster_level"], rivals=rivals,
                       loot_cards=loot, seed=self.seed)
+
+
+def _deal_zones8(rng, W: int, fk: dict) -> List[Zone8]:
+    """A region's zones: three rings of W wedges, each with its environment,
+    levels and ghost hazard; Legendaries in about half the outer ring and one in
+    the middle ring; and its two stairwells, near and far."""
+    c = FLOOR8_CFG
+    legends = fk["creatures"]["Legendary"][:]
+    rng.shuffle(legends)
+    zones = []
+    for ring in (1, 2, 3):
+        lo, hi = c["ring_bands"][ring]
+        for w in range(W):
+            a = rng.randint(lo, hi - 4)
+            zones.append(Zone8(ring, w, f"R{ring}W{w + 1}", rng.choice(ENVIRONMENTS[str(ring)]),
+                               (a, a + rng.randint(4, 6)), rng.choice(GHOST_HAZARDS)))
+    # Legendary creatures in the outer ring (about half the wedges) and one in ring 2.
+    outer = [z for z in zones if z.ring == 3]
+    rng.shuffle(outer)
+    for z, leg in zip(outer[: max(1, W // 2)], legends):
+        z.legendary = leg
+        z.legendary_level = rng.randint(*FLOOR8_CFG["legendary_levels"][3])
+    mid = rng.choice([z for z in zones if z.ring == 2])
+    mid.legendary = legends[-1]
+    mid.legendary_level = rng.randint(*FLOOR8_CFG["legendary_levels"][2])
+
+    # Stairwells: near (ring 1) and far (ring 3, opposite side).
+    near_w = rng.randrange(W)
+    far_w = (near_w + W // 2) % W
+    next(z for z in zones if z.ring == 1 and z.wedge == near_w).stairwell = "near"
+    next(z for z in zones if z.ring == 3 and z.wedge == far_w).stairwell = "far"
+    return zones
+
+
+def f8_places() -> Dict[str, str]:
+    """Every place a Floor 8 region can be, and the folklore region it is in."""
+    return {p: arch for arch, fk in FOLKLORE.items() for p in fk["places"]}
+
+
+def find_place8(text) -> Optional[str]:
+    """A place by its name as typed: "Havana, Cuba", "havana", or the start of
+    one, if only one place starts so."""
+    want = str(text or "").strip().casefold()
+    if not want:
+        return None
+    places = list(f8_places())
+    for test in (lambda p: p.casefold() == want,
+                 lambda p: p.split(",")[0].strip().casefold() == want,
+                 lambda p: p.casefold().startswith(want)):
+        found = [p for p in places if test(p)]
+        if len(found) == 1:
+            return found[0]
+    return None
 
 
 def _wedge_dir(w, W):
@@ -7655,6 +8512,18 @@ def add_creatures(fl) -> None:
                      and all(r.totems for r in fl.rivals)):
         return
     rng = random.Random(f"floor{fl.number}|{fl.seed}|creatures")
+    decks = _zone_creatures8(rng, zones, tiers)
+    for r in fl.rivals:
+        known = [f"{creature_name(decks[x].draw())} [{x}]"
+                 for x in rng.choices(RIVAL_RARITIES, k=rng.randint(1, 4))]
+        if not r.totems:
+            r.totems = known
+
+
+def _zone_creatures8(rng, zones, tiers) -> dict:
+    """Deal a region's zones their creatures, two apiece of the rarities each
+    ring holds, and the region's Unique to one outer zone, away from the
+    Legendaries if it can be. A zone keeps any it has. Gives back the decks."""
     decks = {r: Deck(rng, tiers[r]) for r in CARD_RARITIES[:5]}
     for z in zones:
         cards = [_totem(rng, decks[r].draw(), r) for r in RING_RARITIES[z.ring]]
@@ -7665,63 +8534,707 @@ def add_creatures(fl) -> None:
     level = rng.randint(*FLOOR8_CFG["unique_level"])
     if not any(z.unique for z in zones):
         home.unique, home.unique_level = tiers["Unique"][0], level
-    for r in fl.rivals:
-        known = [f"{creature_name(decks[x].draw())} [{x}]"
-                 for x in rng.choices(RIVAL_RARITIES, k=rng.randint(1, 4))]
-        if not r.totems:
-            r.totems = known
+    return decks
 
 
-def render8(fl: Floor8) -> str:
+def card_bond(name: str) -> str:
+    """A creature's bond, or its two as "Tide + Veil": its own wherever it turns
+    up, on any floor or seed, so a squad that has met Kelpies once knows what
+    they go with. From the bank, by what the creature is; one the bank doesn't
+    know gets a bond by its name."""
+    who = creature_name(name).casefold()
+    known = next((b for n, b in CREATURE_BONDS.items() if n.casefold() == who), None)
+    if known:
+        return " + ".join(known)
+    names = [b["name"] for b in TOTEM_BONDS]
+    return random.Random(f"bond|{who}").choice(names)
+
+
+def card_bonds(card) -> List[str]:
+    """A card's bonds, one or two, from its text: "Tide + Veil" or "Tide, Veil"."""
+    text = card if isinstance(card, str) else (card.bond or "")
+    return [b.strip() for b in re.split(r"[+,/&]", text) if b.strip()]
+
+
+def _has_personality(rarity: str) -> bool:
+    return (rarity in CARD_RARITIES
+            and CARD_RARITIES.index(rarity) >= CARD_RARITIES.index(FLOOR8_CFG["personality_from"]))
+
+
+def _totem_traits8(fl, reg) -> None:
+    """Give a region's cards their bonds, its Mythic and rarer ones their
+    personalities, and its Legendaries and its Unique the cards they flag
+    into. A card keeps what it has.
+
+    Dealt on a stream of their own, by the region's place, so nothing else on
+    the floor moved and a region's cards are the same whenever it is dealt."""
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|traits|{reg.place}")
+    moods = Deck(rng, [p["name"] for p in TOTEM_PERSONALITIES])
+    for z in reg.zones:
+        for card in z.creatures:
+            mood = moods.draw() if _has_personality(card.rarity) else ""
+            card.bond = card.bond or card_bond(card.name)
+            card.personality = card.personality or mood
+        for rarity, text, slot in (("Legendary", z.legendary, "legendary_card"),
+                                   ("Unique", z.unique, "unique_card")):
+            if not text:
+                continue
+            card = TotemCard(text, rarity, rng.choice(TOTEM_DURATIONS), rng.choice(TOTEM_ABILITIES),
+                             card_bond(text), moods.draw())
+            if getattr(z, slot, None) is None:
+                setattr(z, slot, card)
+
+
+def add_totem_traits(fl) -> None:
+    """Deal a Floor 8's bonds, personalities and Legendary and Unique cards, in
+    the squad's own region and each it goes to: a floor file from before cards
+    had them gets what a fresh build of its seed would."""
+    if not getattr(fl, "zones", None):
+        return
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    for reg in (fl, getattr(ph, "region", None), getattr(nk, "region", None)):
+        if reg is not None:
+            _totem_traits8(fl, reg)
+
+
+def _personality_text(name: str) -> str:
+    """ "Proud: won't ..." -- or just the name, if it is the DM's own."""
+    found = next((p for p in TOTEM_PERSONALITIES if p["name"] == name), None)
+    return f"{name}: {found['plays']}" if found else name
+
+
+def _card_text8(card) -> str:
+    """ "Totem: summon 60 s. Taunt: ... Bond: Ember. Personality: Proud: ..." """
+    said = f"Totem: summon {card.duration}. {card.ability}"
+    bonds = card_bonds(card)
+    if bonds:
+        said += f" {'Bonds' if len(bonds) > 1 else 'Bond'}: {' + '.join(bonds)}."
+    if card.personality:
+        text = _personality_text(card.personality)
+        said += f" Personality: {text}" + ("" if text.endswith(".") else ".")
+    return said
+
+
+def totem_synergy_section(fl) -> List[str]:
+    """What totems do together: the bonds and what each gives, the
+    personalities on this floor, and each region's creatures by bond."""
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    regions = [r for r in (fl, getattr(ph, "region", None), getattr(nk, "region", None)) if r is not None]
+
+    def cards(reg):
+        for z in reg.zones:
+            yield from z.creatures
+            for c in (getattr(z, "legendary_card", None), getattr(z, "unique_card", None)):
+                if c is not None:
+                    yield c
+    if not any(c.bond for reg in regions for c in cards(reg)):
+        return []
+    o = ["## Totem Synergies", "",
+         "Every totem card carries a bond, or two, out of "
+         f"{len(TOTEM_BONDS)} marks printed in its corner, and a creature has the same wherever "
+         "it's caught. A totem with two bonds counts for both.", "",
+         "- **Together:** bonds count over a squad's totems that are out at the same time, whoever "
+         "summoned them. Two of a bond out, or three, and each of them gets what the table says.",
+         "- **Paired:** one totem of each bond out. A totem with both bonds doesn't pair with itself.",
+         f"- **Strong against:** a totem deals {FLOOR8_CFG['strong_bonus']}% more damage to a totem or "
+         f"creature of a bond its own is strong against. With two bonds it's strong against all four; "
+         f"a target with two is hit harder once, not twice.",
+         "- A rival squad's totems have bonds too: the lists under the table give every creature's.", "",
+         "| Bond | Of | Two out | Three or more out | Paired | Strong against |",
+         "| --- | --- | --- | --- | --- | --- |"]
+    for b in TOTEM_BONDS:
+        o.append(f"| **{b['name']}** | {b['of']} | {b['two']} | {b['three']} | With {b['with']}: "
+                 f"{b['paired']} | {' and '.join(b['strong'])} |")
+    moods = list(dict.fromkeys(c.personality for reg in regions for c in cards(reg) if c.personality))
+    if moods:
+        first = FLOOR8_CFG["personality_from"]
+        o += ["", "### Personalities", "",
+              f"A {first} or rarer totem has a mind of its own. Its personality is how it behaves "
+              f"once it's out, and the squad leader can't order it otherwise. These are on this "
+              f"floor:", ""]
+        known = [p["name"] for p in TOTEM_PERSONALITIES]
+        for name in sorted(moods, key=lambda m: (known.index(m) if m in known else len(known), m)):
+            o.append(f"- **{_personality_text(name).replace(':', ':**', 1)}" if name in known
+                     else f"- **{name}**")
+    for reg in regions:
+        o += ["", f"### Bonds in {reg.place}", ""]
+        by = {}
+        for c in cards(reg):
+            mine = card_bonds(c)
+            for bond in mine:
+                also = [b for b in mine if b != bond]
+                by.setdefault(bond, {}).setdefault(
+                    creature_name(c.name), c.rarity + (f", also {also[0]}" if also else ""))
+        order = [b["name"] for b in TOTEM_BONDS]
+        for bond in sorted(by, key=lambda b: (order.index(b) if b in order else len(order), b)):
+            o.append(f"- **{bond}:** " + ", ".join(
+                f"{n} ({r})" for n, r in sorted(by[bond].items(), key=lambda x: (
+                    CARD_RARITIES.index(x[1].split(",")[0]) if x[1].split(",")[0] in CARD_RARITIES else 0,
+                    x[0]))))
+    o.append("")
+    return o
+
+
+# What a blocking squad holds: its six totems, caught by the end of Phase 2. A
+# squad that won its key holds rarer ones.
+DOOR_RARITIES = ("Common", "Uncommon", "Rare", "Very Rare", "Mythic")
+DOOR_WEIGHTS = (2, 3, 3, 2, 1)
+HOLDER_WEIGHTS = (1, 2, 3, 3, 2)
+
+
+def _six_totems(rng, decks, kinds, weights, known=()) -> List[str]:
+    """A squad's six totems, rarest first: the ones it is known to have, and
+    the rest dealt by rarity."""
+    have = list(dict.fromkeys(known))[:6]
+    for _ in range(40):
+        if len(have) >= 6 or not kinds:
+            break
+        r = rng.choices(kinds, weights=weights)[0]
+        card = f"{creature_name(decks[r].draw())} [{r}]"
+        if card not in have:
+            have.append(card)
+    return sorted(have, key=_totem_rank)
+
+
+def _totem_rank(totem: str) -> int:
+    """ "Hodags [Rare]" sorts before "Jackrabbits [Uncommon]": rarest first."""
+    rarity = totem.rsplit(" [", 1)[-1].rstrip("]")
+    return -CARD_RARITIES.index(rarity) if rarity in CARD_RARITIES else 0
+
+
+def add_race_home(fl) -> None:
+    """Deal Floor 8's Phase 3: how many of the region's squads have their key
+    (fewer than half), where the party is dropped, which rival squads have
+    theirs, and the squads waiting at the party's own stairwell door.
+
+    Dealt on a stream of its own after the floor and its creatures, so nothing
+    else on the floor moved; a floor file from before Phase 3 gets what a fresh
+    build of its seed would."""
+    if getattr(fl, "race_home", None) is not None or not getattr(fl, "zones", None):
+        return
     c = FLOOR8_CFG
-    o = [f"# Floor 8 — {fl.place} ({fl.size})", "", "## Summary", ""]
-    o.append(f"- **Countdown:** {fl.days} days; Phase 1 ends on day {c['phase1_days']}.")
-    o.append(f"- **Region:** {fl.place} ({fl.archetype} folklore). Starting structure: {fl.structure}. "
-             f"Explore up to {c['radius_km']} km{'; coastal, so no more than 6 km offshore' if fl.coastal else ''}.")
-    o.append(f"- **Squads in the region:** roughly {fl.squads}. {len(fl.rivals)} rival squads detailed below.")
-    o.append(f"- **Map:** 3 rings x {fl.wedges} wedges. Ring 1 mobs L{c['ring_bands'][1][0]}–{c['ring_bands'][1][1]}, "
-             f"ring 2 L{c['ring_bands'][2][0]}–{c['ring_bands'][2][1]}, ring 3 L{c['ring_bands'][3][0]}–{c['ring_bands'][3][1]}.")
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|phase3")
+    share = rng.uniform(*c["key_share"])
+    holders = min(max(1, fl.squads - 1), max(1, round(fl.squads * share)))
+    bearing = rng.randrange(360)
+    km = int(round(c["radius_km"] * math.sqrt(rng.random())))   # anywhere in the region, evenly
+    keyed = [r.name for r in fl.rivals if rng.random() < share]
+    per_door = max(0, fl.squads - holders) / holders
+    at_door = max(1, int(per_door) + (rng.random() < per_door - int(per_door)))
+
+    tiers = FOLKLORE.get(fl.archetype, {}).get("creatures") or {}
+    decks = {r: Deck(rng, tiers[r]) for r in DOOR_RARITIES if tiers.get(r)}
+    kinds = [r for r in DOOR_RARITIES if r in decks]
+    weights = [DOOR_WEIGHTS[DOOR_RARITIES.index(r)] for r in kinds]
+    tactics = Deck(rng, BLOCKER_TACTICS)
+
+    def six(known):
+        return _six_totems(rng, decks, kinds, weights, known)
+
+    def levels():
+        lo = rng.randint(*c["door_levels"])
+        return lo, lo + rng.randint(2, 6)
+
+    door = []
+    for r in fl.rivals:
+        if r.name not in keyed and len(door) < at_door and rng.random() < c["rival_at_door"]:
+            door.append(BlockerSquad(r.name, r.logo, r.size, levels(), six(r.totems),
+                                     tactics.draw(), rival=True))
+    rivals = {r.name for r in fl.rivals}
+    names = Deck(rng, [n for n in BLOCKER_SQUADS if n not in rivals])
+    while len(door) < at_door:
+        door.append(BlockerSquad(names.draw(), rng.choice(BLOCKER_LOGOS), rng.randint(2, 5),
+                                 levels(), six([]), tactics.draw()))
+    fl.race_home = RaceHome(c["phase3_days"], holders, bearing, km, keyed, door,
+                            rng.choice(keyed) if keyed else "")
+
+
+def _safe_rooms8(fl, reg) -> List[SafeRoom8]:
+    """A region's safe rooms, two, four or eight by the floor's size. The first
+    is a short walk from the starting structure. The rest go round the rings in
+    turn, middle, outer, inner, each in a wedge no other has until every wedge
+    has one, and off to one side of its zone, clear of the zone's name on the
+    map.
+
+    Dealt on a stream of their own, by the region's place, so nothing else on
+    the floor moved and a region has the same safe rooms whenever it is dealt."""
+    c, R, W = FLOOR8_CFG, FLOOR8_CFG["radius_km"], reg.wedges
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|saferooms|{reg.place}")
+    what = {ring: Deck(rng, SAFE_ROOMS8[str(ring)]) for ring in (1, 2, 3)}
+    wedges = Deck(rng, range(W))
+    rooms = [SafeRoom8(what[1].draw(), rng.randrange(360), rng.randint(*c["safe_room_near_km"]))]
+    for k in range(1, SIZE8_CFG.get(fl.size, SIZE8_CFG["medium"])["safe_rooms"]):
+        ring = (2, 3, 1)[(k - 1) % 3]
+        across = rng.choice((rng.uniform(0.12, 0.26), rng.uniform(0.74, 0.88)))
+        outer = R * RING_SHARE8[ring]
+        inner = R * RING_SHARE8[ring - 1] if ring > 1 else outer * 0.45
+        rooms.append(SafeRoom8(what[ring].draw(), int(round((wedges.draw() + across) * 360 / W)) % 360,
+                               int(round(inner + (outer - inner) * rng.uniform(0.2, 0.8)))))
+    return rooms
+
+
+def add_safe_rooms8(fl) -> None:
+    """Deal a Floor 8's safe rooms, in the squad's own region and in each
+    region it goes to, wherever there are none: a floor file from before the
+    floor said where they were gets what a fresh build of its seed would."""
+    if not getattr(fl, "zones", None):
+        return
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    for reg in (fl, getattr(ph, "region", None), getattr(nk, "region", None)):
+        if reg is not None and not getattr(reg, "safe_rooms", None):
+            reg.safe_rooms = _safe_rooms8(fl, reg)
+
+
+def _safe_km8(room) -> int:
+    return min(max(room.km, 0), FLOOR8_CFG["radius_km"])
+
+
+def _compass8(bearing: float) -> str:
+    return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int((bearing % 360 + 22.5) // 45) % 8]
+
+
+def safe_rooms_in8(reg, z=None) -> List[Tuple[int, "SafeRoom8", Optional[Zone8]]]:
+    """A region's safe rooms as (number, room, the zone it is in), numbered as
+    the map numbers them; those in one zone, if a zone is given."""
+    found = [(k, r, f8_zone_at(reg, r.bearing, _safe_km8(r)))
+             for k, r in enumerate(getattr(reg, "safe_rooms", None) or [], start=1)]
+    return [f for f in found if z is None or f[2] is z]
+
+
+def _safe_where8(room) -> str:
+    return f"{_safe_km8(room)} km {_compass8(room.bearing)} of the starting structure"
+
+
+def _safe_rooms_line8(reg) -> str:
+    """ "2, numbered on the map, by distance and direction from the starting
+    structure: 1 in R1W3 (6 km S) and 2 in R2W1 (55 km N)." What each is, is
+    with its zone."""
+    rooms = safe_rooms_in8(reg)
+    if not rooms:
+        return "none."
+    return (f"{len(rooms)}, numbered on the map, by distance and direction from the starting structure: "
+            + and_list(f"{k} in {z.label if z else 'the region'} ({_safe_km8(r)} km {_compass8(r.bearing)})"
+                       for k, r, z in rooms) + ".")
+
+
+def region8(fl, place: str) -> Region8:
+    """Another region of a Floor 8, by its place: the same on a seed wherever
+    the squad meets it, and whatever else it picks."""
+    arch = f8_places()[place]
+    fk = FOLKLORE[arch]
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|region|{place}")
+    coastal = rng.random() < 0.5
+    zones = _deal_zones8(rng, fl.wedges, fk)
+    _zone_creatures8(rng, zones, fk["creatures"])
+    reg = Region8(arch, place, rng.choice(STRUCTURES), coastal, fl.wedges, zones)
+    reg.safe_rooms = _safe_rooms8(fl, reg)
+    _totem_traits8(fl, reg)
+    return reg
+
+
+def _pick8(fl, options, want, what: str) -> str:
+    """A pick among the regions offered: its number as offered, or its name. A
+    place that wasn't offered will do, the DM's call, if it isn't where the
+    squad started."""
+    text = str(want).strip()
+    if text.isdigit():
+        if not 1 <= int(text) <= len(options):
+            raise MapgenError(f"{what} offers {len(options)} regions on this seed "
+                              f"({'; '.join(options)}): pick 1 to {len(options)}, or name one")
+        return options[int(text) - 1]
+    place = find_place8(text)
+    if place is None:
+        raise MapgenError(f"{what}: no Floor 8 place is called {text!r}. Offered: {'; '.join(options)}")
+    if place == fl.place:
+        raise MapgenError(f"{what} is somewhere other than where the squad started ({fl.place})")
+    return place
+
+
+def add_phase2(fl, pick=None) -> None:
+    """Deal where Floor 8's Phase 2 is: the regions the squad is offered, each
+    of another folklore than its own, and the one it picks -- the first, unless
+    told. The deckmasters, the vending machine and the key go to that region's
+    zones, out of the squad's own.
+
+    Dealt on a stream of its own after the floor, so nothing else on the floor
+    moved; a floor file from before Phase 2 had a region gets what a fresh
+    build of its seed would."""
+    if not getattr(fl, "zones", None) or not hasattr(fl, "deckmasters"):
+        return
+    if getattr(fl, "phase2", None) is None:
+        rng = random.Random(f"floor{fl.number}|{fl.seed}|phase2")
+        others = [a for a in FOLKLORE if a != fl.archetype]
+        n = min(FLOOR8_CFG["phase2_choices"], len(others))
+        options = [rng.choice(FOLKLORE[a]["places"]) for a in rng.sample(others, n)]
+        fl.phase2 = Assault(options, options[0])
+    if pick not in (None, ""):
+        fl.phase2.choice = _pick8(fl, fl.phase2.options, pick, "Phase 2")
+    settle_floor8(fl)
+
+
+def add_no_key(fl, pick=None) -> None:
+    """Deal Floor 8's Phase 3 for a squad without a key: the two or three
+    regions it is offered, none of them its own or one Phase 2 offered, and the
+    one it picks -- the first, unless told -- with the key-holders racing home
+    there. Dealt on a stream of its own, after Phase 2."""
+    if not getattr(fl, "zones", None) or getattr(fl, "phase2", None) is None:
+        return
+    if getattr(fl, "no_key", None) is None:
+        rng = random.Random(f"floor{fl.number}|{fl.seed}|nokey")
+        taken = {fl.place, *fl.phase2.options}
+        free = [p for p in f8_places() if p not in taken]
+        options = rng.sample(free, min(rng.randint(*FLOOR8_CFG["phase3_choices"]), len(free)))
+        fl.no_key = NoKey(options, options[0])
+    if pick not in (None, ""):
+        fl.no_key.choice = _pick8(fl, fl.no_key.options, pick, "Phase 3")
+    settle_floor8(fl)
+
+
+@_at_crew_level
+def settle_floor8(fl) -> None:
+    """Deal again whatever a changed pick has left behind: Phase 2's region if
+    it isn't the one picked, and the same for the region a squad without a key
+    goes to. A pick may be a number as offered or a name; it is left as the
+    place's name. A pick that names no place, typed over one that did, is put
+    back as it was."""
+    if not isinstance(fl, Floor8):
+        return
+
+    def pick(part, what):
+        try:
+            return _pick8(fl, part.options, part.choice, what)
+        except MapgenError:
+            if part.region is None:
+                raise
+            return part.region.place
+
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    if ph is not None:
+        ph.choice = pick(ph, "Phase 2")
+        if ph.region is None or ph.region.place != ph.choice:
+            ph.region = region8(fl, ph.choice)
+            _seed_phase2(fl)
+    if nk is not None:
+        nk.choice = pick(nk, "Phase 3")
+        if nk.region is None or nk.region.place != nk.choice:
+            nk.region = region8(fl, nk.choice)
+            _seed_no_key(fl)
+
+
+def _seed_phase2(fl) -> None:
+    """Put the deckmasters in Phase 2's region, rising outward by threes, with
+    the vending machine and the key in its middle ring; the squad's own region
+    has none of them."""
+    reg = fl.phase2.region
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|phase2|{reg.place}")
+    for z in fl.zones:
+        z.deckmasters, z.vending, z.key, z.key_km = [], False, False, None
+    for d in fl.deckmasters:
+        ring = 1 if d.number <= 3 else (2 if d.number <= 6 else 3)
+        z = rng.choice([zz for zz in reg.zones if zz.ring == ring])
+        z.deckmasters.append(d.number)
+        d.zone = z.label
+    middle = [z for z in reg.zones if z.ring == 2]
+    vend = rng.choice([z for z in middle if not z.deckmasters] or middle)
+    vend.vending = True
+    keyz = rng.choice([z for z in middle if z is not vend])
+    keyz.key = True
+    keyz.key_km = rng.randint(*FLOOR8_CFG["key_km"])
+
+
+def _seed_no_key(fl) -> None:
+    """Fill the region a squad without a key is sent to: how many squads are
+    there and how many have a key, the key-holders written up, the one whose
+    door the squad is placed at, and the squads placed there with it."""
+    c, nk = FLOOR8_CFG, fl.no_key
+    reg = nk.region
+    rng = random.Random(f"floor{fl.number}|{fl.seed}|nokey|{reg.place}")
+    nk.squads = rng.randint(*c["squads_in_region"])
+    share = rng.uniform(*c["key_share"])
+    nk.key_holders = min(max(1, nk.squads - 1), max(1, round(nk.squads * share)))
+    per_door = max(0, nk.squads - nk.key_holders) / nk.key_holders
+    tiers = FOLKLORE[reg.archetype]["creatures"]
+    decks = {r: Deck(rng, tiers[r]) for r in DOOR_RARITIES if tiers.get(r)}
+    kinds = [r for r in DOOR_RARITIES if r in decks]
+
+    def weights(of):
+        return [of[DOOR_RARITIES.index(r)] for r in kinds]
+
+    rh = getattr(fl, "race_home", None)
+    taken = {r.name for r in fl.rivals} | {b.name for b in (rh.at_your_door if rh else [])}
+    names = Deck(rng, [n for n in SQUAD_NAMES + BLOCKER_SQUADS if n not in taken])
+    plans = Deck(rng, HOLDER_PLANS)
+    nk.holders = []
+    for _ in range(SIZE8_CFG.get(fl.size, SIZE8_CFG["medium"])["holders"]):
+        lo = rng.randint(*c["holder_levels"])
+        at_door = max(1, int(per_door) + (rng.random() < per_door - int(per_door)))
+        nk.holders.append(KeyHolder(
+            names.draw(), rng.choice(SQUAD_LOGOS + BLOCKER_LOGOS), rng.randint(2, 5),
+            (lo, lo + rng.randint(2, 6)), _six_totems(rng, decks, kinds, weights(HOLDER_WEIGHTS)),
+            rng.choice(("near", "far")), rng.randrange(360),
+            int(round(c["radius_km"] * math.sqrt(rng.random()))), at_door, plans.draw()))
+    mine = rng.choice(nk.holders)
+    nk.door = mine.name
+    nk.with_you = []
+    for _ in range(min(3, mine.blockers - 1)):
+        lo = rng.randint(*c["door_levels"])
+        nk.with_you.append(BlockerSquad(names.draw(), rng.choice(BLOCKER_LOGOS), rng.randint(2, 5),
+                                        (lo, lo + rng.randint(2, 6)),
+                                        _six_totems(rng, decks, kinds, weights(DOOR_WEIGHTS)), ""))
+
+
+def floor8_phases(fl) -> Dict[int, Optional[Tuple[int, int]]]:
+    """The days each phase runs, first to last: Phase 3 the countdown's last
+    few, Phase 1 the first fourteen, Phase 2 the days between. A countdown set
+    shorter than that squeezes Phase 1, then Phase 2."""
+    days = max(1, fl.days)
+    rh = getattr(fl, "race_home", None)
+    p3 = max(1, days - max(1, rh.days if rh else FLOOR8_CFG["phase3_days"]) + 1)
+    p1 = max(0, min(FLOOR8_CFG["phase1_days"], p3 - 2))
+    return {1: (1, p1) if p1 >= 1 else None,
+            2: (p1 + 1, p3 - 1) if p3 - 1 >= p1 + 1 else None,
+            3: (p3, days)}
+
+
+def _day_span(span: Tuple[int, int]) -> str:
+    a, b = span
+    return f"day {a}" if a == b else f"days {a}–{b}"
+
+
+def floor8_phase_text(fl) -> str:
+    """ "Phase 1 runs days 1–14, Phase 2 days 15–17 and Phase 3 days 18–21." """
+    ph = floor8_phases(fl)
+    spans = [(n, _day_span(ph[n])) for n in (1, 2, 3) if ph[n]]
+    return and_list(f"Phase {n} {'runs ' if i == 0 else ''}{span}"
+                    for i, (n, span) in enumerate(spans)) + "."
+
+
+def _f8_point(bearing: float, km: float) -> Tuple[float, float]:
+    """A point of the region, in km east and north of the starting structure."""
+    a = math.radians(bearing)
+    return km * math.sin(a), km * math.cos(a)
+
+
+def f8_zone_at(fl, bearing: float, km: float) -> Optional[Zone8]:
+    """The zone a point of the region is in, by its bearing (degrees clockwise
+    from north) and how far out it is."""
+    R = FLOOR8_CFG["radius_km"]
+    ring = next((r for r in (1, 2, 3) if km <= R * RING_SHARE8[r]), 3)
+    wedge = int((bearing % 360) // (360 / fl.wedges)) % fl.wedges
+    return next((z for z in fl.zones if z.ring == ring and z.wedge == wedge), None)
+
+
+def f8_zone_middle(fl, z: Zone8) -> Tuple[float, float]:
+    """(bearing, km) of the middle of a zone, where the map writes its name:
+    halfway across its ring, or for the inner ring a little past halfway out."""
+    R = FLOOR8_CFG["radius_km"]
+    outer = R * RING_SHARE8[z.ring]
+    inner = R * RING_SHARE8[z.ring - 1] if z.ring > 1 else 0
+    return (z.wedge + 0.5) * 360 / fl.wedges, (inner + outer) / 2 if z.ring > 1 else outer * 0.62
+
+
+def _drop_km(rh: RaceHome) -> int:
+    return min(max(rh.drop_km, 0), FLOOR8_CFG["radius_km"])
+
+
+def way_home8(reg, bearing: float, km: float, stairwell: str = "near") -> Tuple[Optional[Zone8], int, List[str]]:
+    """From a drop in a region (the floor's own, or another) to one of its
+    stairwells: the zone the drop is in, how far the stairwell is in a straight
+    line, in km, and the zones the line runs through, drop first."""
+    km = min(max(km, 0), FLOOR8_CFG["radius_km"])
+    home = next(z for z in reg.zones if z.stairwell == stairwell)
+    x0, y0 = _f8_point(bearing, km)
+    x1, y1 = _f8_point(*f8_zone_middle(reg, home))
+    route, steps = [], 200
+    for i in range(steps + 1):
+        x, y = x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps
+        z = f8_zone_at(reg, math.degrees(math.atan2(x, y)) % 360, math.hypot(x, y))
+        if z is not None and (not route or route[-1] != z.label):
+            route.append(z.label)
+    return f8_zone_at(reg, bearing, km), max(1, round(math.hypot(x1 - x0, y1 - y0))), route
+
+
+def race_home_way(fl) -> Tuple[Optional[Zone8], int, List[str]]:
+    """Where Phase 3 drops the party, how far that is from their stairwell in a
+    straight line, in km, and the zones the line runs through, drop first."""
+    return way_home8(fl, fl.race_home.drop_bearing, fl.race_home.drop_km)
+
+
+def _walk8(km: int) -> str:
+    pace = FLOOR8_CFG["pace_kmh"]
+    return (f"{km} km ({max(1, round(km / KM_PER_MILE))} mi) away in a straight line, about "
+            f"{max(1, round(km / pace))} hours on foot at {pace} km/h")
+
+
+def race_home_section(fl) -> List[str]:
+    """Phase 3 in the write-up: when it runs, who has a key and who blocks,
+    where the party lands and how far it is home, the rival squads, and who
+    waits at the party's door."""
+    rh = getattr(fl, "race_home", None)
+    if rh is None:
+        return []
+    c = FLOOR8_CFG
+    holders = max(1, rh.key_holders)
+    blockers = max(0, fl.squads - holders)
+    lo, hi = blockers // holders, -(-blockers // holders)
     near = next(z for z in fl.zones if z.stairwell == "near")
-    far = next(z for z in fl.zones if z.stairwell == "far")
-    o.append(f"- **Stairwells:** near — {near.label} ({_wedge_dir(near.wedge, fl.wedges)}, {near.environment}); "
-             f"far — {far.label} ({_wedge_dir(far.wedge, fl.wedges)}, {far.environment}). Your key opens the near one only.")
-    vend = next(z for z in fl.zones if z.vending)
-    keyz = next(z for z in fl.zones if z.key)
-    o.append(f"- **Phase 2 landmarks:** token vending machine in {vend.label} ({vend.environment}); "
-             f"the key is marked in {keyz.label}, {keyz.key_km} km out, {c['key_hours']} hours to reach it once it appears.")
-    o.append(f"- **Seed:** {fl.seed}")
+    drop, home, route = race_home_way(fl)
+    o = ["## Phase 3 — The Race Home", ""]
+    o.append(f"{_day_span(floor8_phases(fl)[3]).capitalize()}, from midnight on December 26th "
+             f"until the floor collapses.")
     o.append("")
-    o.append("## Floor Rules")
-    o.append("")
-    for r in F8_RULES:
-        o.append(f"- {r}")
-    o.append("")
-    o.append("## Phase 1 — Zones")
-    o.append("")
-    o.append("Wedge 1 is north; wedges run clockwise. Rings run outward from the starting structure.")
-    o.append("")
-    for ring in (1, 2, 3):
-        o.append(f"### Ring {ring}")
+    o.append(f"- **Key-holders:** {holders} of the region's roughly {fl.squads} squads have their "
+             f"key ({holders / max(1, fl.squads):.0%}). Each is dropped at a random point in the "
+             f"region and races home to the stairwell by its own starting area, which the key "
+             f"opens for that squad only.")
+    each = f"{lo} to a door" if lo == hi else f"{lo} or {hi} to a door"
+    o.append(f"- **Blockers:** the other {blockers} squads, {each}. A blocker is a squad without "
+             f"a key. At midnight it's placed at a key-holder's stairwell door, with its six "
+             f"totems and whatever cards it has left. The stairwell opens to that squad's key "
+             f"and nothing else, so a blocker's only way down is to take the key off it before "
+             f"the floor collapses.")
+    where = f"{drop.label} ({_wedge_dir(drop.wedge, fl.wedges)})" if drop else "the region"
+    walk = _walk8(home)
+    if drop is near:
+        o.append(f"- **Your drop:** {where}, {_drop_km(rh)} km out from the starting structure: "
+                 f"the zone your stairwell is in, {walk}.")
+    else:
+        o.append(f"- **Your drop:** {where}, {_drop_km(rh)} km out from the starting structure. "
+                 f"Your stairwell in {near.label} is {walk}, through {and_list(route)}.")
+    keyed = [r.name for r in fl.rivals if r.name in rh.rival_keys]
+    door = [b.name for b in rh.at_your_door if b.rival]
+    others = [r.name for r in fl.rivals if r.name not in keyed and r.name not in door]
+    said = []
+    if keyed:
+        said.append(and_list(keyed) + (" has its key and is racing home too." if len(keyed) == 1
+                                        else " have their keys and are racing home too."))
+    if door:
+        said.append(and_list(door) + (" is at your door." if len(door) == 1 else " are at your door."))
+    if others:
+        said.append(and_list(others) + (" is blocking another key-holder's door." if len(others) == 1
+                                         else " are blocking other key-holders' doors."))
+    if said:
+        o.append("- **The rival squads:** " + " ".join(said))
+    if getattr(fl, "no_key", None) is not None:
+        o.append(f"- **No key?** Then you're blockers yourselves, in another region: see Phase 3 — "
+                 f"Without a Key.")
+    else:
+        o.append("- **No key?** Then you're blockers yourselves: at midnight you're placed at "
+                 "another key-holder's door.")
+    o += ["", "### At your door", ""]
+    n = len(rh.at_your_door)
+    if not n:
+        o.append("Nobody. Your door is clear.")
+    else:
+        o.append(f"{n} squad{'s wait' if n != 1 else ' waits'} at your stairwell door in {near.label}:")
         o.append("")
-        for z in [zz for zz in fl.zones if zz.ring == ring]:
-            tags = []
-            if z.stairwell: tags.append(f"{z.stairwell.upper()} STAIRWELL")
-            if z.deckmasters: tags.append("deckmaster " + ", ".join(f"#{d}" for d in z.deckmasters))
-            if z.vending: tags.append("VENDING MACHINE")
-            if z.key: tags.append(f"KEY ({z.key_km} km)")
-            tagtxt = f" — {'; '.join(tags)}" if tags else ""
-            o.append(f"#### {z.label} ({_wedge_dir(z.wedge, fl.wedges)}) — {z.environment}{tagtxt}")
-            o.append("")
-            o.append(f"- **Creatures** (Level {z.level_range[0]}–{z.level_range[1]}):")
-            for card in z.creatures:
-                o.append(f"  - **{card.rarity}:** {card.name}. Totem: summon {card.duration}. {card.ability}")
-            if z.legendary:
-                o.append(f"- **Legendary:** {z.legendary} (Level {z.legendary_level}). Flaggable at 5% like anything else, if you can get it there.")
-            if z.unique:
-                o.append(f"- **Unique:** {z.unique} (Level {z.unique_level}). The region's own legend; "
-                         f"there is only one of its card.")
-            o.append(f"- **Ghost hazard:** {z.hazard}")
-            o.append("")
+    for b in rh.at_your_door:
+        a, z = b.levels
+        level = f"Level {a}" if a == z else f"Level {a}–{z}"
+        o.append(f"- **{b.name}** ({'rival squad; ' if b.rival else ''}logo: {b.logo}; {b.crawlers} "
+                 f"crawler{'' if b.crawlers == 1 else 's'}, {level}). Totems: {', '.join(b.totems)}. "
+                 f"{b.tactic}")
+    o.append("")
+    return o
+
+
+def _squad_line8(s, extra: str = "") -> str:
+    a, z = s.levels
+    level = f"Level {a}" if a == z else f"Level {a}–{z}"
+    return (f"- **{s.name}** (logo: {s.logo}; {s.crawlers} crawler{'' if s.crawlers == 1 else 's'}, "
+            f"{level}). Totems: {', '.join(s.totems)}.{extra}")
+
+
+def _zone_lines8(z: Zone8, wedges: int, city: str = "", safe=()) -> List[str]:
+    """A zone in the write-up, with the safe rooms in it. Another region's zones
+    carry its city's name in their headings, so no two headings of a floor are
+    the same."""
+    tags = []
+    if z.stairwell: tags.append(f"{z.stairwell.upper()} STAIRWELL")
+    if safe: tags.append("SAFE ROOM" + (f" x{len(safe)}" if len(safe) > 1 else ""))
+    if z.deckmasters: tags.append("deckmaster " + ", ".join(f"#{d}" for d in z.deckmasters))
+    if z.vending: tags.append("VENDING MACHINE")
+    if z.key: tags.append(f"KEY ({z.key_km} km)")
+    tagtxt = f" — {'; '.join(tags)}" if tags else ""
+    o = [f"#### {city + ' ' if city else ''}{z.label} ({_wedge_dir(z.wedge, wedges)}) — {z.environment}{tagtxt}", ""]
+    o.append(f"- **Creatures** (Level {z.level_range[0]}–{z.level_range[1]}):")
+    for card in z.creatures:
+        o.append(f"  - **{card.rarity}:** {card.name}. {_card_text8(card)}")
+    if z.legendary:
+        o.append(f"- **Legendary:** {z.legendary} (Level {z.legendary_level}). Flaggable at 5% like anything else, if you can get it there. Stats are in the Bestiary.")
+        if getattr(z, "legendary_card", None) is not None:
+            o.append(f"  - {_card_text8(z.legendary_card)}")
+    if z.unique:
+        o.append(f"- **Unique:** {z.unique} (Level {z.unique_level}). The region's own legend; "
+                 f"there is only one of its card. Stats are in the Bestiary.")
+        if getattr(z, "unique_card", None) is not None:
+            o.append(f"  - {_card_text8(z.unique_card)}")
+    for k, room, _ in safe:
+        o.append(f"- **Safe room {k}:** {room.what}, {_safe_where8(room)}.")
+    o.append(f"- **Ghost hazard:** {z.hazard}")
+    o.append("")
+    return o
+
+
+def _city8(place: str) -> str:
+    return place.split(",")[0].strip()
+
+
+def _region_line8(reg) -> str:
+    return (f"{reg.place} ({reg.archetype} folklore). Starting structure: {reg.structure}. Explore up to "
+            f"{FLOOR8_CFG['radius_km']} km{'; coastal, so no more than 6 km offshore' if reg.coastal else ''}.")
+
+
+def _places8(places) -> str:
+    """ "Havana, Cuba; Kyoto, Japan; or Bergen, Norway": the names have commas of
+    their own."""
+    places = list(places)
+    return "; ".join(places[:-1] + [("or " if len(places) > 1 else "") + places[-1]])
+
+
+def _offered8(options, choice: str) -> str:
+    return (f"{_places8(options)}. This write-up takes **{choice}**"
+            + ("" if choice in options else ", which wasn't offered: the DM's call")
+            + ". Pick another, by its number as offered or by name, and only that region is dealt again.")
+
+
+def _region_zones8(reg) -> List[str]:
+    o = [f"### Zones of {reg.place}", "",
+         "Wedge 1 is north; wedges run clockwise. Rings run outward from the starting structure.", ""]
+    for z in reg.zones:
+        o += _zone_lines8(z, reg.wedges, _city8(reg.place), safe_rooms_in8(reg, z))
+    return o
+
+
+def phase2_section(fl) -> List[str]:
+    """Phase 2 in the write-up: the regions offered and the one taken, that
+    region and its zones, and the deckmasters in them."""
+    ph = getattr(fl, "phase2", None)
+    reg = ph.region if ph is not None else None
+    zones = reg.zones if reg is not None else fl.zones
+    vend = next(z for z in zones if z.vending)
+    o = []
+    if reg is not None:
+        c = FLOOR8_CFG
+        keyz = next(z for z in zones if z.key)
+        span = floor8_phases(fl)[2]
+        o += ["## Phase 2 — The Assault", ""]
+        o.append((f"{_day_span(span).capitalize()}. " if span else "")
+                 + f"Your squad leaves {fl.place} for another region, to fight its way to an exit key "
+                   f"there. It takes its six placed totems; every other totem it caught is gone.")
+        o.append("")
+        o.append(f"- **Offered:** {_offered8(ph.options, ph.choice)}")
+        o.append(f"- **The region:** {_region_line8(reg)}")
+        near = next(z for z in zones if z.stairwell == "near")
+        far = next(z for z in zones if z.stairwell == "far")
+        o.append(f"- **Stairwells:** this region's two, in {near.label} and {far.label}, open to the keys "
+                 f"of squads that started here. Yours is back in {fl.place}.")
+        o.append(f"- **Landmarks:** token vending machine in {vend.label} ({vend.environment}); the key is "
+                 f"marked in {keyz.label}, {keyz.key_km} km out, {c['key_hours']} hours to reach it once "
+                 f"it appears.")
+        o.append(f"- **Safe rooms:** {_safe_rooms_line8(reg)}")
+        o.append("")
+        o += _region_zones8(reg)
     o.append("## Phase 2 — Deckmasters")
     o.append("")
     o.append("| # | Level | Zone | Bodyguards | Deck | Token |")
@@ -7731,6 +9244,123 @@ def render8(fl: Floor8) -> str:
     o.append(f"| KM | {fl.keymaster_level} | {vend.label} (vending machine) | 6 | "
              f"Opens when all nine tokens are fed in. Drops the key and a Champion Pack. | — |")
     o.append("")
+    return o
+
+
+def no_key_section(fl) -> List[str]:
+    """Phase 3 for a squad without a key: the regions offered and the one
+    taken, the key-holders racing home in it, whose door the squad is placed
+    at and who with, and the region's zones."""
+    nk = getattr(fl, "no_key", None)
+    reg = nk.region if nk is not None else None
+    if reg is None:
+        return []
+    o = ["## Phase 3 — Without a Key", ""]
+    o.append(f"No key by midnight on December 26th, and your squad is offered {len(nk.options)} regions "
+             f"where key-holders are racing home. It's placed at a key-holder's stairwell door in the "
+             f"one it picks.")
+    o.append("")
+    o.append(f"- **Offered:** {_offered8(nk.options, nk.choice)}")
+    o.append(f"- **The region:** {_region_line8(reg)}")
+    holders = max(1, nk.key_holders)
+    blockers = max(0, nk.squads - holders)
+    lo, hi = blockers // holders, -(-blockers // holders)
+    each = f"{lo} to a door" if lo == hi else f"{lo} or {hi} to a door"
+    o.append(f"- **Squads there:** roughly {nk.squads} started in this region, and {holders} have their "
+             f"key ({holders / max(1, nk.squads):.0%}). Squads without one come in from all over, "
+             f"about {each}. {len(nk.holders)} key-holders are written up below.")
+    mine = next((h for h in nk.holders if h.name == nk.door), None)
+    if mine is not None:
+        door = next(z for z in reg.zones if z.stairwell == mine.stairwell)
+        others = max(0, mine.blockers - 1)
+        o.append(f"- **Your door:** {possessive(mine.name)}, the {mine.stairwell} stairwell in {door.label} "
+                 f"({_wedge_dir(door.wedge, reg.wedges)}, {door.environment}). "
+                 + (f"{others} other squad{'s are' if others != 1 else ' is'} placed there with you."
+                    if others else "Yours is the only squad placed there."))
+    o.append(f"- **Safe rooms:** {_safe_rooms_line8(reg)}")
+    o.append("- **Taking a key:** a stairwell opens to its squad's key and nothing else. Take the key off "
+             "that squad, alive or dead, before it's through the door, and the stairwell opens for "
+             "whoever holds it. One key takes one squad down: every other squad at the door wants "
+             "the same key you do.")
+    o += ["", "### Key-holders", ""]
+    for k, h in enumerate(nk.holders, start=1):
+        drop, home, route = way_home8(reg, h.drop_bearing, h.drop_km, h.stairwell)
+        door = next(z for z in reg.zones if z.stairwell == h.stairwell)
+        where = f"{drop.label} ({_wedge_dir(drop.wedge, reg.wedges)})" if drop else "the region"
+        km = min(max(h.drop_km, 0), FLOOR8_CFG["radius_km"])
+        if drop is door:
+            way = f"the zone its {h.stairwell} stairwell is in, {_walk8(home)}"
+        else:
+            way = (f"its {h.stairwell} stairwell in {door.label} is {_walk8(home)}, through "
+                   f"{and_list(route)}")
+        at = (f"{h.blockers} squad{'s' if h.blockers != 1 else ''} at its door"
+              + (", yours among them" if h.name == nk.door else ""))
+        o.append(_squad_line8(h, f" Dropped in {where}, {km} km out from the starting structure; {way}. "
+                                 f"{at}. {h.plan}").replace("- **", f"- **{k}. ", 1))
+    o += ["", "### With you at the door", ""]
+    if not nk.with_you:
+        o.append("Nobody. Yours is the only squad there.")
+    else:
+        more = (mine.blockers - 1 - len(nk.with_you)) if mine is not None else 0
+        o.append(f"Placed at {possessive(nk.door)} door with you, and after the same key"
+                 + (f" ({more} more besides these)" if more > 0 else "") + ":")
+        o.append("")
+        for b in nk.with_you:
+            o.append(_squad_line8(b))
+    o.append("")
+    o += _region_zones8(reg)
+    return o
+
+
+def render8(fl: Floor8) -> str:
+    c = FLOOR8_CFG
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    o = [f"# Floor 8 — {fl.place} ({fl.size})", "", "## Summary", ""]
+    o.append(f"- **Countdown:** {fl.days} days. {floor8_phase_text(fl)}")
+    o.append(f"- **Region:** {fl.place} ({fl.archetype} folklore). Starting structure: {fl.structure}. "
+             f"Explore up to {c['radius_km']} km{'; coastal, so no more than 6 km offshore' if fl.coastal else ''}.")
+    o.append(f"- **Squads in the region:** roughly {fl.squads}. {len(fl.rivals)} rival squads detailed below.")
+    o.append(f"- **Map:** 3 rings x {fl.wedges} wedges. Ring 1 mobs L{c['ring_bands'][1][0]}–{c['ring_bands'][1][1]}, "
+             f"ring 2 L{c['ring_bands'][2][0]}–{c['ring_bands'][2][1]}, ring 3 L{c['ring_bands'][3][0]}–{c['ring_bands'][3][1]}.")
+    near = next(z for z in fl.zones if z.stairwell == "near")
+    far = next(z for z in fl.zones if z.stairwell == "far")
+    o.append(f"- **Stairwells:** near — {near.label} ({_wedge_dir(near.wedge, fl.wedges)}, {near.environment}); "
+             f"far — {far.label} ({_wedge_dir(far.wedge, fl.wedges)}, {far.environment}). Your key opens the near one only.")
+    o.append(f"- **Safe rooms:** {_safe_rooms_line8(fl)}")
+    p2 = ph.region.zones if ph is not None and ph.region is not None else fl.zones
+    vend = next(z for z in p2 if z.vending)
+    keyz = next(z for z in p2 if z.key)
+    if ph is not None and ph.region is not None:
+        o.append(f"- **Phase 2 region:** {ph.choice} ({ph.region.archetype} folklore), a map of its "
+                 f"own. Offered: {_places8(ph.options)}.")
+    o.append(f"- **Phase 2 landmarks:** token vending machine in {vend.label} ({vend.environment}); "
+             f"the key is marked in {keyz.label}, {keyz.key_km} km out, {c['key_hours']} hours to reach it once it appears.")
+    if nk is not None and nk.region is not None:
+        o.append(f"- **Phase 3:** with your key, back to {fl.place} and the race home, on the first map. "
+                 f"Without one, to {nk.choice} ({nk.region.archetype} folklore) to take a key, on a "
+                 f"third map. Offered: {_places8(nk.options)}.")
+    o.append(f"- **Seed:** {fl.seed}")
+    o.append("")
+    o.append("## Floor Rules")
+    o.append("")
+    for r in F8_RULES:
+        r = (r.replace("{dm_lo}", str(FLOOR8_CFG["deckmaster_levels"][0]))
+             .replace("{dm_hi}", str(FLOOR8_CFG["deckmaster_levels"][-1])))
+        o.append(f"- {r}")
+    o.append("")
+    o.extend(totem_synergy_section(fl))
+    o.append("## Phase 1 — Zones")
+    o.append("")
+    o.append("Wedge 1 is north; wedges run clockwise. Rings run outward from the starting structure.")
+    o.append("")
+    for ring in (1, 2, 3):
+        o.append(f"### Ring {ring}")
+        o.append("")
+        for z in [zz for zz in fl.zones if zz.ring == ring]:
+            o += _zone_lines8(z, fl.wedges, safe=safe_rooms_in8(fl, z))
+    o.extend(phase2_section(fl))
+    o.extend(race_home_section(fl))
+    o.extend(no_key_section(fl))
     o.append("## Rival Squads")
     o.append("")
     for r in fl.rivals:
@@ -7765,18 +9395,27 @@ def _wedge_chars(cx, cy, r0, r1, a0, a1, x, y, size=9) -> int:
     return max(6, int((2 * min(reach) - 4) / (size * 0.5)))
 
 
-def render8_svg(fl: Floor8) -> str:
+def render8_svg(fl: Floor8, phase: int = 1) -> str:
+    """A Floor 8 region's map: the squad's own (Phase 1, and the race home),
+    the one Phase 2 is fought in, or the one a squad without a key is sent to
+    for Phase 3."""
     import math
+    ph, nk = getattr(fl, "phase2", None), getattr(fl, "no_key", None)
+    reg = fl if phase == 1 else (ph.region if phase == 2 else nk.region)
+    base = () if phase == 1 else (("phase2", "region") if phase == 2 else ("no_key", "region"))
     W, H = 1000, 1060
     cx, cy, R = 500, 500, 400
-    rings = {1: R * 0.42, 2: R * 0.72, 3: R}
+    rings = {1: R * RING_SHARE8[1], 2: R * RING_SHARE8[2], 3: R}
+    title = {1: f"Floor 8 — {reg.place}", 2: f"Floor 8, Phase 2 — {reg.place}",
+             3: f"Floor 8, Phase 3 without a key — {reg.place}"}[phase]
     o = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" font-family="Helvetica, Arial, sans-serif">',
          f'<rect width="{W}" height="{H}" fill="#f6f2ea"/>',
-         _text(30, 36, f"Floor 8 — {fl.place}", size=22, weight="bold"),
-         _text(30, 58, f"{fl.days} days  •  {fl.archetype} folklore  •  start: {fl.structure}  •  seed {fl.seed}", size=12, fill="#555")]
+         _text(30, 36, title, size=22, weight="bold"),
+         _text(30, 58, f"{fl.days} days  •  {reg.archetype} folklore  •  start: {reg.structure}  •  seed {fl.seed}", size=12, fill="#555")]
     ring_fill = {1: "#e9e2d0", 2: "#d9cfb8", 3: "#c8b99c"}
-    n = fl.wedges
-    for zi, z in enumerate(fl.zones):
+    n = reg.wedges
+    shapes = []
+    for zi, z in enumerate(reg.zones):
         r0 = 0 if z.ring == 1 else rings[z.ring - 1]
         r1 = rings[z.ring]
         a0 = math.radians(-90 + z.wedge * 360 / n)
@@ -7789,7 +9428,38 @@ def render8_svg(fl: Floor8) -> str:
              f'A {r0},{r0} 0 {big} 0 {cx + r0*math.cos(a0):.1f},{cy + r0*math.sin(a0):.1f} Z')
         o.append(f'<path d="{p}" fill="{ring_fill[z.ring]}" stroke="#444" stroke-width="1.5"/>')
         # The inner ring stops short of the start in the middle.
-        _hit(("zones", zi), "sector", cx, cy, r0 or 23, r1, math.degrees(a0), math.degrees(a1))
+        _hit(base + ("zones", zi), "sector", cx, cy, r0 or 23, r1, math.degrees(a0), math.degrees(a1))
+        shapes.append((z, r0, r1, a0, a1))
+    for rr in rings.values():
+        o.append(f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="#222" stroke-width="2"/>')
+    o.append(f'<rect x="{cx-16}" y="{cy-16}" width="32" height="32" fill="#222"/>')
+    scale = R / FLOOR8_CFG["radius_km"]
+
+    def spot(bearing, km):
+        x, y = _f8_point(bearing, km)
+        return _px(cx + x * scale), _px(cy - y * scale)
+
+    def stair(which):
+        return spot(*f8_zone_middle(reg, next(z for z in reg.zones if z.stairwell == which)))
+
+    # Phase 3's drops, each with its straight line home under the labels: the
+    # party's on its own map, the key-holders' on the map of the region a squad
+    # without a key goes to.
+    rh = getattr(fl, "race_home", None) if phase == 1 else None
+    drops = []
+    if rh is not None:
+        drops.append((spot(rh.drop_bearing, _drop_km(rh)), stair("near"), "#b0281e"))
+    if phase == 3:
+        for h in nk.holders:
+            mine = h.name == nk.door
+            drops.append((spot(h.drop_bearing, min(max(h.drop_km, 0), FLOOR8_CFG["radius_km"])),
+                          stair(h.stairwell), "#b0281e" if mine else "#1f4a7a"))
+    for (dx, dy), (sx, sy), ink in drops:
+        o.append(f'<line x1="{dx}" y1="{dy}" x2="{sx}" y2="{sy}" stroke="{ink}" '
+                 f'stroke-width="2" stroke-dasharray="6 4"/>')
+    # The labels go on once every zone is filled, so a line that runs past its
+    # wedge's edge isn't painted over by the zone next door.
+    for z, r0, r1, a0, a1 in shapes:
         mid = (a0 + a1) / 2
         rm = (r0 + r1) / 2 if z.ring > 1 else r1 * 0.62
         tx, ty = _px(cx + rm * math.cos(mid)), _px(cy + rm * math.sin(mid))
@@ -7818,16 +9488,61 @@ def render8_svg(fl: Floor8) -> str:
         if z.stairwell:
             o.append(_text(tx, yy, f"{z.stairwell.upper()} STAIRWELL", size=9, weight="bold", anchor="middle", fill="#111"))
             o.append(_stair_icon(tx - 7, yy + 4))
-    for rr in rings.values():
-        o.append(f'<circle cx="{cx}" cy="{cy}" r="{rr}" fill="none" stroke="#222" stroke-width="2"/>')
-    o.append(f'<rect x="{cx-16}" y="{cy-16}" width="32" height="32" fill="#222"/>')
     o.append(_text(cx, cy + 34, "START", size=10, weight="bold", anchor="middle"))
+    # Safe rooms, each a numbered square where it is.
+    for k, room, _ in safe_rooms_in8(reg):
+        sx, sy = spot(room.bearing, _safe_km8(room))
+        o.append(f'<rect x="{_px(sx - 8)}" y="{_px(sy - 8)}" width="16" height="16" rx="2" '
+                 f'fill="#3a6ea5" stroke="#fff" stroke-width="2"/>')
+        o.append(_text(sx, sy + 4, str(k), size=11, weight="bold", anchor="middle", fill="#fff"))
+        _hit(base + ("safe_rooms", k - 1), "rect", sx - 10, sy - 10, 20, 20)
+    if getattr(reg, "safe_rooms", None):
+        o.append(f'<rect x="{W - 122}" y="46" width="14" height="14" rx="2" fill="#3a6ea5" '
+                 f'stroke="#fff" stroke-width="2"/>')
+        o.append(_text(W - 102, 58, "safe room", size=12, fill="#555"))
+    if rh is not None:
+        (dx, dy), _, ink = drops[0]
+        o.append(f'<circle cx="{dx}" cy="{dy}" r="7" fill="{ink}" stroke="#fff" stroke-width="2"/>')
+        o.append(_text(dx, dy - 11, "DROP", size=10, weight="bold", anchor="middle", fill=ink))
+        _hit(("race_home",), "rect", dx - 18, dy - 24, 36, 33)
+    if phase == 3:
+        for k, (h, ((dx, dy), _, ink)) in enumerate(zip(nk.holders, drops)):
+            o.append(f'<circle cx="{dx}" cy="{dy}" r="9" fill="{ink}" stroke="#fff" stroke-width="2"/>')
+            o.append(_text(dx, dy + 4, str(k + 1), size=11, weight="bold", anchor="middle", fill="#fff"))
+            name = _fit(h.name, 18)
+            wide = len(name) * 6 + 6          # a plate under the name, over the zone's own lines
+            o.append(f'<rect x="{_px(dx - wide / 2)}" y="{_px(dy - 23)}" width="{wide}" height="13" '
+                     f'rx="3" fill="#f6f2ea" opacity="0.9"/>')
+            o.append(_text(dx, dy - 13, name, size=10, weight="bold", anchor="middle", fill=ink))
+            _hit(("no_key", "holders", k), "rect", dx - 45, dy - 24, 90, 35)
     ly = cy + R + 40
-    o.append(_text(30, ly, f"Rings: 1 = L{FLOOR8_CFG['ring_bands'][1][0]}–{FLOOR8_CFG['ring_bands'][1][1]}, "
-                            f"2 = L{FLOOR8_CFG['ring_bands'][2][0]}–{FLOOR8_CFG['ring_bands'][2][1]}, "
-                            f"3 = L{FLOOR8_CFG['ring_bands'][3][0]}–{FLOOR8_CFG['ring_bands'][3][1]}   •   LEGEND = legendary creature   •   UNIQUE = the region's local legend   •   DM = deckmaster (Phase 2)", size=11))
+    bands = FLOOR8_CFG["ring_bands"]
+    o.append(_text(30, ly, f"Rings: 1 = L{bands[1][0]}–{bands[1][1]}, "
+                            f"2 = L{bands[2][0]}–{bands[2][1]}, "
+                            f"3 = L{bands[3][0]}–{bands[3][1]}   •   LEGEND = legendary creature   •   UNIQUE = the region's local legend"
+                            + ("   •   DM = deckmaster" if phase == 2 else ""), size=11))
+    last = {1: "Your key opens the near stairwell only.",
+            2: f"These stairwells aren't yours: your key opens the one in {fl.place}.",
+            3: "A stairwell opens to its squad's key only."}[phase]
     o.append(_text(30, ly + 20, "Each zone shows its rarer creature, then + its commoner one. Wedge 1 is north, clockwise. "
-                                "Radius is roughly 99 km. Your key opens the near stairwell only.", size=11, fill="#555"))
+                                f"Radius is roughly 99 km. {last}", size=11, fill="#555"))
+    if rh is not None:
+        _, home, _ = race_home_way(fl)
+        n = len(rh.at_your_door)
+        o.append(_text(30, ly + 40, f"Phase 3: DROP is where you land; the dashed line runs {home} km to "
+                                    f"your stairwell, where {n} squad{'s wait' if n != 1 else ' waits'} "
+                                    f"to block it.", size=11, fill="#b0281e"))
+        _hit(("race_home",), "rect", 30, ly + 27, W - 60, 17)
+    if phase == 3:
+        mine = next((k for k, h in enumerate(nk.holders) if h.name == nk.door), None)
+        said = "A number is where a key-holder is dropped; its dashed line runs to its stairwell."
+        if mine is not None:
+            h = nk.holders[mine]
+            said += (f" You're placed at {possessive(h.name)} door ({mine + 1}, in red), the "
+                     f"{h.stairwell} stairwell, with {max(0, h.blockers - 1)} other "
+                     f"squad{'s' if h.blockers - 1 != 1 else ''}.")
+        o.append(_text(30, ly + 40, said, size=11, fill="#b0281e"))
+        _hit(("no_key",), "rect", 30, ly + 27, W - 60, 17)
     o.append("</svg>")
     return "\n".join(o)
 
@@ -7902,6 +9617,7 @@ class Floor9:
     seed: int
     number: int = 9
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 
 class Generator9:
@@ -8221,6 +9937,7 @@ class Floor10:
     seed: int
     number: int = 10
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 
 class Generator10:
@@ -8449,6 +10166,7 @@ class Floor11:
     seed: int
     number: int = 11
     other_crawlers: List[CrawlerTeam] = field(default_factory=list)
+    crew_level: Optional[int] = None    # the crew's highest level it was built for, if one was given
 
 
 class Generator11:
@@ -8796,17 +10514,17 @@ FLOORS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
 # passing it anyway would just be ignored -- but hiding it keeps a panel honest
 # about what actually affects the map in front of you.
 FLOOR_OPTIONS = {
-    1:  {"scaling", "days", "stairs"},
-    2:  {"scaling", "days", "stairs"},
-    3:  {"scaling", "days"},
-    4:  {"days"},
-    5:  {"days"},
-    6:  {"scaling", "days"},
-    7:  {"days"},
-    8:  {"days", "region"},
-    9:  {"days", "floor9"},
+    1:  {"scaling", "days", "stairs", "crew"},
+    2:  {"scaling", "days", "stairs", "crew"},
+    3:  {"scaling", "days", "crew"},
+    4:  {"days", "crew"},
+    5:  {"days", "crew"},
+    6:  {"scaling", "days", "crew"},
+    7:  {"days", "crew"},
+    8:  {"days", "region", "crew"},
+    9:  {"days", "floor9", "crew"},
     10: {"floor10"},
-    11: set(),
+    11: {"crew"},
 }
 
 # Floors 3-11 are named as this module's docstring names them; keep them in step
@@ -8828,6 +10546,11 @@ FLOOR_LABELS = {
 }
 
 
+# Floor 8's other maps: what each is called, and the section that tells it.
+MAP_TITLES8 = {"_phase2": ("Phase 2 region", "Phase 2 — The Assault"),
+               "_phase3": ("Phase 3 region, without a key", "Phase 3 — Without a Key")}
+
+
 def map_title(suffix: str) -> str:
     """Turn a filename suffix from floor_svgs() into something worth reading."""
     if not suffix:
@@ -8836,6 +10559,8 @@ def map_title(suffix: str) -> str:
         return f"Rooms - neighborhood {suffix[len('_room_'):]}"
     if suffix.startswith("_heat"):
         return f"Heat {suffix[len('_heat'):]}"
+    if suffix in MAP_TITLES8:
+        return MAP_TITLES8[suffix][0]
     return suffix.lstrip("_").replace("_", " ").capitalize()
 
 
@@ -8856,6 +10581,8 @@ def map_section(markdown: str, floor: int, suffix: str) -> str:
         found = [h for h in heads if h.startswith(f"{label}. ")]
     elif suffix.startswith("_heat"):
         found = [h for h in heads if re.match(rf"Heat {suffix[len('_heat'):]}\b", h)]
+    elif floor == 8 and suffix in MAP_TITLES8:
+        found = [h for h in heads if h == MAP_TITLES8[suffix][1]]
     else:
         found = [h for h in heads if h == MAP_SECTIONS.get(floor)]
     return found[0] if found else ""
@@ -8910,12 +10637,17 @@ _COUNT_WORD = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six",
                7: "seven", 8: "eight"}
 
 
+@_at_crew_level
 def _render_floor(fl, floor: int) -> str:
     """Markdown for a built floor. Kept beside the build dispatch so the two lists
     of floors cannot drift apart."""
     renderers = {3: render3, 4: render4, 5: render5, 6: render6, 7: render7, 8: render8,
                  9: render9, 10: render10, 11: render11}
     text = renderers.get(floor, render)(fl)
+    crew = crew_line(fl)
+    if crew:
+        head = "## Summary\n\n"
+        text = text.replace(head, head + crew + "\n", 1)
     # What's switched on, and the loot boxes, exist on every floor, so their
     # sections are added here for all of them rather than taught to nine
     # renderers one at a time. The box section reads the floor's own body, so
@@ -9885,6 +11617,8 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
              scaling: str = "distance", days: Optional[int] = None,
              boss_stairs: bool = True, stair_chance: float = 1.0,
              borough_boss_rate: float = 1.0, region: Optional[str] = None,
+             place: Optional[str] = None, phase2: Optional[str] = None,
+             phase3: Optional[str] = None, crew: Optional[int] = None,
              warlords: str = "canon", wildcard: bool = False,
              winner: Optional[str] = None, runner_up: Optional[str] = None,
              vehicle: Optional[str] = None, party: int = 2,
@@ -9897,7 +11631,11 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
 
     Pass a roster to continue a campaign: teams still alive carry onto this floor with
     their name, origin and standing intact, and are dealt a fresh fate here. The roster
-    that comes back on the result has been updated and is the one to save."""
+    that comes back on the result has been updated and is the one to save.
+
+    Pass crew, the level of the crew's highest crawler as they arrive, to move
+    every level on the floor by its difference from the level the floor is
+    written for (crew_base). Nothing else about the floor changes."""
     if floor not in FLOORS:
         raise MapgenError(f"floor must be one of {', '.join(map(str, FLOORS))} (got {floor})")
     if size not in SIZE_CFG:
@@ -9909,52 +11647,72 @@ def generate(floor: int = 1, size: str = "medium", seed: Optional[int] = None, *
     if not 0.0 <= borough_boss_rate <= 1.0:
         raise MapgenError("borough boss rate must be between 0 and 1")
 
+    if crew is not None:
+        if crew_base(floor) is None:
+            raise MapgenError(f"floor {floor} has no mob levels for a crew's level to move")
+        if not 1 <= crew <= 999:
+            raise MapgenError(f"crew level must be from 1 to 999 (got {crew})")
+
     if seed is None:
         seed = random.randrange(1_000_000)
 
-    if floor == 11:
-        fl = Generator11(size, seed).build()
-    elif floor == 10:
-        fl = Generator10(size, seed, vehicle, party).build()
-    elif floor == 9:
-        fl = Generator9(size, seed, days, warlords, wildcard, winner, runner_up).build()
-    elif floor == 8:
-        fl = Generator8(size, seed, days, region).build()
-    elif floor == 7:
-        fl = Generator7(size, seed, days).build()
-    elif floor == 6:
-        fl = Generator6(size, scaling, seed, days).build()
-    elif floor == 5:
-        fl = Generator5(size, seed, days).build()
-    elif floor == 4:
-        fl = Generator4(size, seed, days).build()
-    elif floor == 3:
-        fl = Generator3(size, scaling, seed, days).build()
-    else:
-        fl = Generator(floor, size, scaling, seed, days, boss_stairs,
-                       stair_chance, borough_boss_rate).build()
-    if floor in (3, 6):
-        add_mayors(fl)
-        add_outskirts(fl)
-        add_roaming(fl)
-    if floor == 6:
-        add_hunters(fl)
-    if floor == 8:
-        add_creatures(fl)
+    with crew_levels(floor, crew) as moved:
+        if floor == 11:
+            fl = Generator11(size, seed).build()
+        elif floor == 10:
+            fl = Generator10(size, seed, vehicle, party).build()
+        elif floor == 9:
+            fl = Generator9(size, seed, days, warlords, wildcard, winner, runner_up).build()
+        elif floor == 8:
+            fl = Generator8(size, seed, days, region, place).build()
+        elif floor == 7:
+            fl = Generator7(size, seed, days).build()
+        elif floor == 6:
+            fl = Generator6(size, scaling, seed, days).build()
+        elif floor == 5:
+            fl = Generator5(size, seed, days).build()
+        elif floor == 4:
+            fl = Generator4(size, seed, days).build()
+        elif floor == 3:
+            fl = Generator3(size, scaling, seed, days).build()
+        else:
+            fl = Generator(floor, size, scaling, seed, days, boss_stairs,
+                           stair_chance, borough_boss_rate).build()
+        if crew is not None:
+            if floor == 4 and moved:
+                # Its ghouls and suppliers are rows of the bank: the floor keeps
+                # its own, at the levels they were dealt.
+                fl = copy.deepcopy(fl)
+            fl.crew_level = crew
+        if floor in (3, 6):
+            add_mayors(fl)
+            add_outskirts(fl)
+            add_roaming(fl)
+        if floor == 6:
+            add_hunters(fl)
+        if floor == 8:
+            add_creatures(fl)
+            add_race_home(fl)
+            add_phase2(fl, phase2)
+            add_no_key(fl, phase3)
+            add_safe_rooms8(fl)
+            add_totem_traits(fl)
+        if floor == 7:
+            add_pursuer(fl)
 
-    # Other crawlers are dealt on their own rng stream, after the floor is
-    # built, so every floor can carry a campaign roster through one code path
-    # and changing how teams are dealt cannot shift the floor's own rolls.
-    roster = build_crawler_teams(fl, size, seed, floor, roster)
-    # After the teams, which it reads: a ranked crawler whose group this floor
-    # wiped out dies with it.
-    build_leaderboard(roster, seed, floor)
-    fl.other_crawlers = floor_teams(roster, floor)
-    fl.leaderboard = floor_board(roster)
-    fl.board_news = [(replace(c, history=[]), dict(e)) for c, e in board_news(roster, floor)]
-    text = _render_floor(fl, floor)
+        # Other crawlers are dealt on their own rng stream, after the floor is
+        # built, so every floor can carry a campaign roster through one code path
+        # and changing how teams are dealt cannot shift the floor's own rolls.
+        roster = build_crawler_teams(fl, size, seed, floor, roster)
+        # After the teams, which it reads: a ranked crawler whose group this floor
+        # wiped out dies with it.
+        build_leaderboard(roster, seed, floor)
+        fl.other_crawlers = floor_teams(roster, floor)
+        fl.leaderboard = floor_board(roster)
+        fl.board_news = [(replace(c, history=[]), dict(e)) for c, e in board_news(roster, floor)]
+        text = _render_floor(fl, floor)
 
-    svgs = floor_svgs(fl, boss_stairs) if images else []
+        svgs = floor_svgs(fl, boss_stairs) if images else []
     return GenResult(floor=fl, number=floor, size=size, seed=seed, markdown=text,
                      svgs=svgs, roster=roster, boss_stairs=boss_stairs)
 
@@ -10185,14 +11943,22 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
         fl = _from_data(tree)
     except MapgenError as e:
         raise MapgenError(f"{where}: {e}")
-    if number in (3, 6) and isinstance(getattr(fl, "cells", None), list):
-        add_mayors(fl)              # a file saved before settlements had mayors,
-        add_outskirts(fl)           # outskirts,
-        add_roaming(fl)             # or bosses a range to roam
-    if number == 6 and isinstance(getattr(fl, "hunters", None), list):
-        add_hunters(fl)             # or before hunter parties had members
-    if number == 8 and isinstance(getattr(fl, "zones", None), list):
-        add_creatures(fl)           # or before Floor 8's cards had rarities
+    with crew_levels(number, getattr(fl, "crew_level", None)):
+        if number in (3, 6) and isinstance(getattr(fl, "cells", None), list):
+            add_mayors(fl)              # a file saved before settlements had mayors,
+            add_outskirts(fl)           # outskirts,
+            add_roaming(fl)             # or bosses a range to roam
+        if number == 6 and isinstance(getattr(fl, "hunters", None), list):
+            add_hunters(fl)             # or before hunter parties had members
+        if number == 8 and isinstance(getattr(fl, "zones", None), list):
+            add_creatures(fl)           # or before Floor 8's cards had rarities,
+            add_race_home(fl)           # or before Phase 3,
+            add_phase2(fl)              # or before Phase 2 had a region of its own,
+            add_no_key(fl)              # a squad without a key had one to go to,
+            add_safe_rooms8(fl)         # the floor said where its safe rooms are,
+            add_totem_traits(fl)        # or its cards had bonds and personalities
+        if number == 7 and isinstance(getattr(fl, "hubs", None), list):
+            add_pursuer(fl)             # or before Floor 7 had a pursuer
     boss_stairs = bool(data.get("boss_stairs", True))
     try:
         text = _render_floor(fl, number)
@@ -10207,6 +11973,7 @@ def render_floor_data(data: dict, where: str = "the floor file") -> GenResult:
 def redraw_floor(res: GenResult) -> GenResult:
     """Draw a floor again after it has been changed in place: the same result,
     with the write-up and maps drawn from the floor as it stands now."""
+    settle_floor8(res.floor)        # a changed pick of region deals that region again
     try:
         text = _render_floor(res.floor, res.number)
         svgs = floor_svgs(res.floor, res.boss_stairs)
@@ -10235,13 +12002,18 @@ EDIT_LOCKED = {"idx", "row", "col", "label", "id", "connects_to", "number", "tra
                "kind", "wedge", "ring", "slot", "seed", "size", "spawn", "distance",
                "is_entry", "color", "hex", "region_label", "home", "tier", "grid",
                "wedges", "deckmasters", "floor", "first_seen", "suggested_start",
-               "borough", "city", "zone"}
+               "borough", "city", "zone", "crew_level"}
 EDIT_LOCKED_IN = {("Quadrant", "name"),
                   # A line's yard letter is how it finds its yard; the thorn wall's
                   # side, its schedule; a Floor 8 zone's stairwell, key and vending
                   # machine are markers the floor looks for, one of each.
                   ("RailLine", "yard"), ("Floor6", "thorn_side"),
                   ("Zone8", "stairwell"), ("Zone8", "key"), ("Zone8", "vending"),
+                  # What a Floor 8 squad is offered is dealt; its choice is the DM's.
+                  # A region's place and folklore are what its zones were dealt from.
+                  ("Assault", "options"), ("NoKey", "options"), ("NoKey", "door"),
+                  ("Region8", "place"), ("Region8", "archetype"),
+                  ("KeyHolder", "stairwell"),
                   # One team on Floor 9 is the party's, and one holds King's Point.
                   ("Team", "is_party_team"), ("Team", "kings_point"),
                   # A Floor 7 tube's threat and where it comes out, and the course's shape.
@@ -10551,8 +12323,24 @@ def main(argv=None):
                    help="floors 1-2: probability each borough (2x2 block of neighborhoods) gets a "
                         "borough boss at all (default 1.0 = every borough; e.g. 0.5 for roughly "
                         "every other one)")
+    p.add_argument("--crew", type=int, default=None, metavar="LEVEL",
+                   help="your crew's highest level as it arrives: every level on the floor moves by "
+                        "its difference from the level the floor is written for (--list-crew-levels)")
+    p.add_argument("--list-crew-levels", action="store_true",
+                   help="print the level each floor is written for and exit")
     p.add_argument("--region", type=str, default=None,
                    help="floor 8 only: folklore archetype (e.g. 'East Asia', 'Caribbean'); random if omitted")
+    p.add_argument("--place", type=str, default=None,
+                   help="floor 8: where the squad starts (e.g. 'Havana' or 'Kyoto, Japan'), which says "
+                        "its region too; random if omitted. --list-places names them all")
+    p.add_argument("--phase2", type=str, default=None, metavar="PICK",
+                   help="floor 8: which region the squad takes for Phase 2, by its number as offered "
+                        "(1-3) or by name; the first offered if omitted")
+    p.add_argument("--phase3", type=str, default=None, metavar="PICK",
+                   help="floor 8: which region a squad without a key takes for Phase 3, by its number "
+                        "as offered or by name; the first offered if omitted")
+    p.add_argument("--list-places", action="store_true",
+                   help="floor 8: list every place a squad can start, by folklore region, and exit")
     p.add_argument("--warlords", choices=["canon", "generated"], default="canon",
                    help="floor 9: use canon warlord names where recorded, or generate all of them")
     p.add_argument("--wildcard", action="store_true", help="floor 9: replace the crawler team with a generated wildcard faction")
@@ -10651,6 +12439,17 @@ def _run(a) -> None:
         _open_boxes(a)
         return
 
+    if a.list_places:
+        for arch, fk in FOLKLORE.items():
+            print(f"{arch}: {'; '.join(fk['places'])}")
+        return
+
+    if a.list_crew_levels:
+        for n in FLOORS:
+            base = crew_base(n)
+            print(f"Floor {n}: " + ("no mob levels to move" if base is None else f"Level {base}"))
+        return
+
     if a.rooms_for:
         seed = a.seed if a.seed is not None else random.randrange(1_000_000)
         nb, res = regenerate_rooms(a.rooms_for, a.rooms_for_label, a.floor, size=a.size,
@@ -10696,6 +12495,7 @@ def _run(a) -> None:
         res = generate(a.floor, a.size, a.seed, scaling=a.scaling, days=a.days,
                        boss_stairs=not a.no_boss_stairs, stair_chance=a.stair_chance,
                        borough_boss_rate=a.borough_boss_rate, region=a.region,
+                       place=a.place, phase2=a.phase2, phase3=a.phase3, crew=a.crew,
                        warlords=a.warlords, wildcard=a.wildcard, winner=a.winner,
                        runner_up=a.runner_up, vehicle=a.vehicle, party=a.party,
                        images=bool(a.image or a.save is not None), roster=roster)

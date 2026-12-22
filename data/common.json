@@ -5396,6 +5396,19 @@
     ]
    }
   ],
+  "crew_levels": {
+   "1": 1,
+   "2": 10,
+   "3": 13,
+   "4": 27,
+   "5": 41,
+   "6": 47,
+   "7": 63,
+   "8": 70,
+   "9": 81,
+   "10": 90,
+   "11": 100
+  },
   "party_levels": {
    "1": [
     5,
@@ -5445,6 +5458,32 @@
  },
  "COMBAT": {
   "note": "House rules from Floor 6, Day 10. Every division rounds down.",
+  "floor_mult": {
+   "base": 1,
+   "per_floor": 0.5
+  },
+  "xp": {
+   "mob_base": 100,
+   "level_per": 1000,
+   "tier_per": 10,
+   "tiers": {
+    "ordinary": 1,
+    "neighborhood": 2,
+    "elite": 3,
+    "borough": 3,
+    "city": 4,
+    "county": 5,
+    "state": 6,
+    "country": 7,
+    "continent": 8,
+    "floor": 8
+   },
+   "curve": {
+    "per": 25000,
+    "growth": 1.02,
+    "cap": 250
+   }
+  },
   "mult": [
    [
     5,

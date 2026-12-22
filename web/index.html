@@ -42,6 +42,10 @@
           <span>Countdown days</span>
           <input id="days" inputmode="numeric" pattern="[0-9]*" placeholder="the floor's own" autocomplete="off">
         </label>
+        <label class="field" data-option="crew">
+          <span>Crew's highest level</span>
+          <input id="crew" inputmode="numeric" pattern="[0-9]*" placeholder="as written" autocomplete="off">
+        </label>
         <label class="field" data-option="scaling">
           <span>Mob levels</span>
           <select id="scaling">
@@ -49,10 +53,32 @@
             <option value="random">random by zone</option>
           </select>
         </label>
-        <label class="field" data-option="region">
-          <span>Folklore region</span>
-          <select id="region"><option value="">random</option></select>
-        </label>
+        <div data-option="region">
+          <label class="field">
+            <span>Folklore region</span>
+            <select id="region"><option value="">random</option></select>
+          </label>
+          <label class="field">
+            <span>Starting place</span>
+            <select id="place"><option value="">random</option></select>
+          </label>
+          <label class="field">
+            <span>Phase 2 region</span>
+            <select id="phase2">
+              <option value="1">1st offered</option>
+              <option value="2">2nd offered</option>
+              <option value="3">3rd offered</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Phase 3 region, without a key</span>
+            <select id="phase3">
+              <option value="1">1st offered</option>
+              <option value="2">2nd offered</option>
+              <option value="3">3rd offered</option>
+            </select>
+          </label>
+        </div>
         <div data-option="stairs">
           <label class="check"><input type="checkbox" id="boss-stairs" checked> Stairwells in borough and city boss chambers</label>
           <label class="field">

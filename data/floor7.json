@@ -4,7 +4,9 @@
   "Every tube leads to a hub, and every hub offers the same number of tubes. All paths lead to the exit. There are no dead ends, and every tube is passable.",
   "Tubes are one way. Finish one and you can't go back through it, and you can't go back to the hub you left.",
   "Every tube's label is plain: its threat level, what's in it, how long it takes, where it comes out, and how many parties it takes before it closes.",
-  "The lower the threat, the fewer parties a tube takes: a zero tube passes once. A boss corridor takes one party at a time and opens again as soon as the boss or the party is dead; the boss respawns.",
+  "The lower the threat, the fewer parties a tube takes: a zero tube passes once. A boss corridor takes one party at a time; once the boss or the party is dead it stays shut a while longer, and then the boss respawns and it opens.",
+  "Every tube shuts behind a party for a while, and the higher the threat the longer: an hour for a zero tube, half a day for the floor's own boss. Nobody follows you straight in, and you may reach a hub to find a corridor shut and a wait in front of it.",
+  "The janitors on this floor are a swarm, and they don't wait for the race to end. See The Janitors.",
   "The slow tubes are the trap. A zero tube takes about half the floor, and the floor collapses on anyone still in the maze when the countdown ends.",
   "Every hub is a pitstop, but not every pitstop has everything: most have a safe room, some a shop, a few a guild hall or an entrance to the Desperado Club or Club Vanquisher. The hub's label says which.",
   "Inventory, magic and chat are off in the pods until the race begins.",
@@ -392,5 +394,63 @@
    "Survive the whole floor without hurting a single mob.",
    "Gold Pacifist's Box"
   ]
+ ],
+ "PURSUERS": [
+  {
+   "name": "The Piper's Rats",
+   "form": "rats, wall to wall and floor to roof, following a tune nobody is playing",
+   "tell": "Scratching on glass, like rain. Then the tune, three notes of it, and you're humming it before you notice.",
+   "caught": "The tide goes over the party and keeps going. Everyone in it takes damage every round they're on their feet, and anyone who goes down is carried along with it.",
+   "shake": "It follows music. An instrument, a spell or a voice left playing in a hub holds the front of it there for four hours, once a hub."
+  },
+  {
+   "name": "The Cobbler's Elves",
+   "form": "naked elves a hand high, thousands of them, each with an awl, a needle or a hammer, and all of them working",
+   "tell": "Tapping, far back, like a workshop through a wall. Your boots are a little tighter each time you stop.",
+   "caught": "They don't bite; they make shoes, out of whatever is nearest. Everyone in it takes damage every round and has something they're wearing unpicked, and comes out better shod.",
+   "shake": "They can't leave a job unfinished. Leather, cloth or a pair of boots left in a tube costs the front of them an hour while they finish it, once a tube."
+  },
+  {
+   "name": "The Breadcrumb Birds",
+   "form": "small brown birds, a flock that fills the tube like smoke, eating anything left on the ground",
+   "tell": "Feathers on the glass ahead of you that weren't there a minute ago, and a sound behind like a page being torn, over and over.",
+   "caught": "The flock takes whatever is loose, and then what isn't. Everyone in it takes damage every round and can't see past arm's length, and nothing dropped in it is found again.",
+   "shake": "They stop for a trail. A day's food scattered along a tube costs the front of them an hour, once a tube."
+  },
+  {
+   "name": "The Tin Soldiers",
+   "form": "tin soldiers knee high, rank after rank, each on one leg and all in step",
+   "tell": "A drum. It's quiet, it never changes time, and at a hub you can feel it in the glass.",
+   "caught": "The front rank levels its bayonets and the rest walk over it. Everyone in it takes damage every round, and the ranks close behind anyone who pushes in.",
+   "shake": "They march to the drum. Something beating a different time in a hub puts the front of them out of step for three hours, once a hub."
+  },
+  {
+   "name": "The Gingerbread Men",
+   "form": "gingerbread men by the thousand, running, each one laughing at whatever is behind it",
+   "tell": "The smell first, warm and sweet. Then the laughing, and the sound of a great many small feet.",
+   "caught": "They run up whoever is in the way and over the top. Everyone in it takes damage every round and moves at half speed under the weight of them; they break easily, and there are always more.",
+   "shake": "They run from anything that would eat them. Something hungry left in a hub, a pet or a summoned beast, holds the front of them back two hours, once a hub."
+  },
+  {
+   "name": "The Briar Hedge",
+   "form": "a hedge of briars growing down the tubes faster than a walk, thorns as long as fingers, and roses on it",
+   "tell": "Green on the glass behind you: shoots in the seams, a leaf, then a rose. They weren't there when you sat down.",
+   "caught": "It grows round whoever stops. Everyone in it takes damage every round and is held where they stand until they cut loose, and anyone who sleeps in it stays asleep.",
+   "shake": "It burns back. Fire set across a tube costs the front of it two hours while it grows through the ash, once a tube."
+  },
+  {
+   "name": "The Frog Princes",
+   "form": "frogs, a carpet of them a foot deep, every one wearing a small gold crown and asking to be kissed",
+   "tell": "Croaking, far off, in something that is almost words. Then the glass is wet underfoot.",
+   "caught": "They climb. Everyone in it takes poison damage every round from the skin of them, and the footing is gone: anyone who runs makes a Dexterity check or falls.",
+   "shake": "A promise holds them. Say aloud what you'll give them at the next hub and it buys an hour; break the promise and it costs two."
+  },
+  {
+   "name": "The Red Shoes",
+   "form": "red shoes, hundreds of pairs with nobody in them, dancing down the tube in time with each other",
+   "tell": "Heels on glass, a great many, in a rhythm you can almost place. Anyone tapping a foot has heard it.",
+   "caught": "They kick, and they look for feet. Everyone in it takes damage every round, and anyone who goes down in it gets up wearing a pair and can't stop moving until the shoes are cut off.",
+   "shake": "They stop for a better dancer. Anyone who dances in a hub for the length of a song holds the front of them there two hours, once a hub."
+  }
  ]
 }

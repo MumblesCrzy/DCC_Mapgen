@@ -448,7 +448,9 @@ class WebPageTest(unittest.TestCase):
             big = [s for s in f["sizes"] if s in mg.BIG_SIZES]
             self.assertEqual(bool(big), n in (1, 2), f"floor {n}: {f['sizes']}")
             self.assertEqual(set(f["options"]), mg.FLOOR_OPTIONS[n], f"floor {n}: every option the app has")
+            self.assertEqual(f["crew_base"], mg.crew_base(n), f"floor {n}: the level it is written for")
         self.assertEqual(meta["regions"], list(mg.FOLKLORE))
+        self.assertEqual(meta["places"], {r: fk["places"] for r, fk in mg.FOLKLORE.items()})
         self.assertEqual(meta["tiers"], list(mg.LOOT_BOX_TIERS))
         self.assertEqual((meta["standings"], meta["outcomes"]), (mg.standing_labels(), mg.team_outcomes()))
         self.assertEqual((meta["races"], meta["classes"], meta["board_size"]),
@@ -464,7 +466,10 @@ class WebPageTest(unittest.TestCase):
         for case in ({"floor": 1, "size": "medium", "seed": 4242},
                      {"floor": 4, "size": "large", "seed": 31},
                      {"floor": 8, "size": "medium", "seed": 11, "region": "East Asia"},
-                     {"floor": 6, "size": "small", "seed": 7, "days": 12, "scaling": "random"}):
+                     {"floor": 8, "size": "small", "seed": 3, "place": "Havana, Cuba",
+                      "phase2": "3", "phase3": "2"},
+                     {"floor": 6, "size": "small", "seed": 7, "days": 12, "scaling": "random"},
+                     {"floor": 7, "size": "small", "seed": 7, "crew": 80}):
             page = self._call("generate", {k: str(v) for k, v in case.items()})
             want = mg.generate(**case)
             self.assertEqual(page["markdown"], want.markdown, case)
@@ -1070,12 +1075,33 @@ class MapClickTest(unittest.TestCase):
                 a = math.radians(a0 + (a1 - a0) * 0.15)
                 spot = (cx + (r0 + 0.9 * (r1 - r0)) * math.cos(a), cy + (r0 + 0.9 * (r1 - r0)) * math.sin(a))
                 self.assertEqual(mg.hit_at(hits, *spot).path, ("zones", zi), f"{where}: zone {z.label}")
+                self.assertFalse(z.deckmasters, f"{where}: a deckmaster in the squad's own region")
+            if fl.race_home:
+                wanted.append((lambda t, x, y: t == "DROP", ("race_home",)))
+                wanted.append((lambda t, x, y: t.startswith("Phase 3: DROP is where you land"),
+                               ("race_home",)))
+            self._picks(res, "", wanted, where)
+            self.assertIsNone(mg.hit_at(hits, 500, 500), "the start in the middle is no zone")
+            # Phase 2's region: its zones, and the deckmasters in them.
+            base, wanted = ("phase2", "region", "zones"), []
+            hits = mg.map_hits(fl, "_phase2")
+            for zi, z in enumerate(fl.phase2.region.zones):
+                wanted.append((lambda t, x, y, n=z.label: t == n, base + (zi,)))
+                wedge = next(a for a in hits if a.path == base + (zi,))
                 if z.deckmasters:
                     dm = next(k for k, d in enumerate(fl.deckmasters) if d.number == z.deckmasters[0])
                     wanted.append((lambda t, x, y, w=z.deckmasters, c=wedge: t == "DM " + ",".join(f"#{d}" for d in w)
                                    and c.contains(x, y), ("deckmasters", dm)))
-            self._picks(res, "", wanted, where)
-            self.assertIsNone(mg.hit_at(hits, 500, 500), "the start in the middle is no zone")
+            self._picks(res, "_phase2", wanted, where)
+            # The region a squad without a key goes to: its key-holders, by name.
+            wanted = [(lambda t, x, y, n=mg._fit(h.name, 18): t == n, ("no_key", "holders", k))
+                      for k, h in enumerate(fl.no_key.holders)]
+            wanted.append((lambda t, x, y: t.startswith("A number is where a key-holder is dropped"),
+                           ("no_key",)))
+            self._picks(res, "_phase3", wanted, where)
+            for suffix in ("_phase2", "_phase3"):
+                for a in mg.map_hits(fl, suffix):
+                    mg.edit_get(fl, a.path)         # every part a map names is there
 
     def test_floor_9(self):
         for where, res in self._cases(9):
@@ -1123,6 +1149,8 @@ class MapClickTest(unittest.TestCase):
                 for j, tube in enumerate(h.tubes):
                     wanted.append((lambda t, x, y, s=f"Lv {tube.threat} \u2192 {tube.to} ", f=inside:
                                    t.startswith(s) and f(x, y), ("hubs", i, "tubes", j)))
+            wanted.append((lambda t, x, y, s=f"Janitors: {fl.pursuer.name} ": t.startswith(s),
+                           ("pursuer",)))
             self._picks(res, "", wanted, where)
 
     def test_a_part_names_the_map_that_shows_it_up_close(self):
@@ -1600,6 +1628,8 @@ class ScreenReaderTest(unittest.TestCase):
                     self.assertTrue(section.startswith(suffix[len("_room_"):] + ". "), where)
                 elif suffix.startswith("_heat"):
                     self.assertTrue(section.startswith(f"Heat {suffix[len('_heat'):]} "), where)
+                elif suffix in mg.MAP_TITLES8:
+                    self.assertEqual(section, mg.MAP_TITLES8[suffix][1], where)
                 else:
                     self.assertEqual(section, mg.MAP_SECTIONS[res.number], where)
 
@@ -3654,21 +3684,23 @@ class BestiaryTest(unittest.TestCase):
     # caster and STR for the rest, with two attacks a round from borough, three
     # from county and four from continent. A
     # crawler's CON is 4 plus a fifth of their points (spread evenly) or half of
-    # them (a veteran's build).
+    # them (a veteran's build). Every hit is then multiplied by half the
+    # floor's number, plus one, and rounded down.
 
     MOB_DICE = {"ordinary": (6, 1), "elite": (8, 1)}
     BOSS_DICE = {"neighborhood": (6, 1), "borough": (8, 2), "city": (10, 2), "county": (12, 3),
                  "state": (20, 3), "country": (100, 3), "continent": (100, 4), "floor": (100, 4)}
 
     def _numbers(self, b):
-        """(dice, sides, attacks, biggest hit, what is behind it), by the rules above."""
+        """(dice, sides, attacks, biggest hit before the floor's multiplier,
+        what is behind it), by the rules above."""
         tier = b.hit_tier or {"top": "county", "province": "county"}.get(b.tier, b.tier)
         if tier in self.BOSS_DICE:
             die, attacks = self.BOSS_DICE[tier]
             n = 1 + b.level // 5
             main = "INT" if b.kind == "caster" else "STR"
             return n, die, attacks, n * die + b.stats[main] // 3, main
-        elite = b.tier in ("mayor", "hunter") or b.name.startswith("Elite ")
+        elite = b.tier in ("mayor", "hunter") or b.name.startswith("Elite ") or b.hit_tier == "elite"
         die, attacks = self.MOB_DICE["elite" if elite else "ordinary"]
         n = 1 + b.level // 5
         trick = b.stats["INT"] if b.stats["INT"] >= 3 else 0
@@ -3676,11 +3708,30 @@ class BestiaryTest(unittest.TestCase):
         return n, die, attacks, n * die + stat // 3, behind
 
     def _hit(self, b):
-        return self._numbers(b)[3:5]
+        hit, behind = self._numbers(b)[3:5]
+        return int(hit * b.mult), behind
 
     def _round(self, b):
         n, die, attacks, hit, _ = self._numbers(b)
-        return hit * attacks
+        return int(hit * b.mult) * attacks
+
+    def test_every_hit_is_multiplied_by_half_the_floor_plus_one(self):
+        want = {1: 1.5, 2: 2, 3: 2.5, 4: 3, 5: 3.5, 6: 4, 7: 4.5, 8: 5, 9: 5.5, 10: 6, 11: 6.5}
+        self.assertEqual({f: mg.floor_mult(f) for f in mg.FLOORS}, want)
+        for f, res in self.res.items():
+            beasts = mg.floor_bestiary(res.floor)
+            self.assertTrue(all(b.mult == f / 2 + 1 for b in beasts), f"floor {f}")
+            for b in beasts[:20]:
+                n, die = b.dice
+                self.assertEqual(b.hit[0], int((n * die + b.flat) * (f / 2 + 1)), f"floor {f} {b.name}")
+                self.assertEqual(b.hit_avg, (n * (die + 1) / 2 + b.flat) * (f / 2 + 1), f"floor {f} {b.name}")
+            if beasts:
+                self.assertIn(f"On this floor every hit is then multiplied by ×{f / 2 + 1:g}: half the "
+                              f"floor's number, plus one.", res.markdown, f"floor {f}")
+            self.assertIn("| Damage | ×1.5 | ×2 | ×2.5 | ×3 | ×3.5 | ×4 | ×4.5 | ×5 | ×5.5 | ×6 | ×6.5 |",
+                          res.markdown, f"floor {f}")
+        # A build made on its own, off any floor, hits as written.
+        self.assertEqual(mg.build_mob("Kelpies", 60).mult, 1.0)
 
     @staticmethod
     def _hp(level, half=False):
@@ -3755,11 +3806,12 @@ class BestiaryTest(unittest.TestCase):
                 cells = [c.strip() for c in row.strip("|").split("|")]
                 n, die, attacks, hit, behind = self._numbers(b)
                 self.assertEqual(cells[:3], [b.name, str(b.level), f"+{b.level // 5}"], cells[0])
-                self.assertEqual(cells[3], f"{n}d{die}+{hit - n * die}"
+                self.assertEqual(cells[3], f"({n}d{die}+{hit - n * die}) ×{f / 2 + 1:g}"
                                  + {"trick": " (trick)", "INT": " (INT)"}.get(behind, ""),
                                  cells[0])
+                avg = (n * (die + 1) / 2 + hit - n * die) * (f / 2 + 1) * attacks
+                hit = int(hit * (f / 2 + 1))
                 self.assertEqual((cells[4], cells[5]), (f"{hit:,}", str(attacks)), cells[0])
-                avg = (n * (die + 1) / 2 + hit - n * die) * attacks
                 for cell, lv in ((cells[6], ordinary), (cells[7], leader)):
                     self.assertEqual(int(cell), max(1, math.ceil(self._hp(lv) / avg)), cells[0])
                 for cell, half in ((cells[8], False), (cells[9], True)):
@@ -3779,9 +3831,12 @@ class BestiaryTest(unittest.TestCase):
 
     def test_the_shape_of_it(self):
         """An ordinary crawler lives through a full round of every ordinary mob on
-        their floor, even at the dice's most -- mobs gain a point a level to their
-        three and hit with one die -- and the Floor 11 boss, meant to be deadly,
-        drops an ordinary crawler there in one round."""
+        their floor, even at the dice's most and with the floor's multiplier --
+        mobs gain a point a level to their three and hit with one die -- and the
+        Floor 11 boss, meant to be deadly, drops an ordinary crawler there in one
+        round. Floor 8 is the exception: its creatures are statted by their
+        cards, and only its Commons are sure to leave an ordinary crawler
+        standing."""
         for f, res in self.res.items():
             beasts = mg.floor_bestiary(res.floor)
             mobs = [b for b in beasts if b.tier == "mob"]
@@ -3789,7 +3844,11 @@ class BestiaryTest(unittest.TestCase):
                 continue
             ordinary = mg.party_levels(f, beasts)[0]
             for b in mobs:
+                if f == 8 and b.title != "Common":
+                    continue
                 self.assertLess(self._round(b), self._hp(ordinary), f"floor {f}: {b.name}")
+            if f == 8:
+                self.assertTrue(any(self._round(b) >= self._hp(ordinary) for b in mobs))
         eleven = mg.floor_bestiary(self.res[11].floor)
         boss = next(b for b in eleven if b.tier != "mob")
         self.assertGreaterEqual(boss.round_max, self._hp(mg.party_levels(11, eleven)[0]))
@@ -3882,6 +3941,57 @@ class CombatTest(unittest.TestCase):
         self.assertTrue(mg.hits(10, 5, 1, 12, 12, 6))         # and 16 is enough
         self.assertEqual(mg.hit_chance(5, 0, 12, 12, 5), 0.6)
 
+    def test_experience(self):
+        """A mob's XP is 100 ^ ((1 + level / 1000) x (1 + tier / 10)), rounded
+        down, the tier its rung on the ladder; a crawler's level is
+        min(250, floor(ln(XP / 25,000 + 1) / ln 1.02) + 1)."""
+        ladder = {"ordinary": 1, "neighborhood": 2, "elite": 3, "borough": 3, "city": 4,
+                  "county": 5, "state": 6, "country": 7, "floor": 8}
+        for row, rung in ladder.items():
+            self.assertEqual(mg.xp_tier(row), rung, row)
+        for level, tier in ((1, 1), (50, 1), (70, 3), (95, 8), (138, 8), (30, 4)):
+            self.assertEqual(mg.mob_xp(level, tier),
+                             int(100 ** ((1 + level / 1000) * (1 + tier / 10))), (level, tier))
+        self.assertEqual((mg.mob_xp(1, 1), mg.mob_xp(50, 1), mg.mob_xp(100, 8)), (159, 204, 9120))
+        for xp in (0, 1, 499, 500, 505, 1009, 1010, 73028, 73029, 152565, 10 ** 6, 10 ** 9):
+            self.assertEqual(mg.level_for_xp(xp),
+                             min(250, math.floor(math.log(xp / 25000 + 1) / math.log(1.02)) + 1), xp)
+        self.assertEqual([mg.level_for_xp(x) for x in (0, 499, 500, 73028, 73029, 10 ** 9)],
+                         [1, 1, 2, 69, 70, 250])
+        for level in range(2, 251):
+            need = mg.xp_for_level(level)
+            self.assertEqual((mg.level_for_xp(need - 1), mg.level_for_xp(need)), (level - 1, level), level)
+        self.assertEqual(mg.xp_for_level(1), 0)
+
+    def test_every_mob_and_boss_has_its_xp(self):
+        rung = {"mob": 1, "neighborhood": 2, "mayor": 3, "hunter": 3, "borough": 3, "city": 4,
+                "county": 5, "top": 5, "province": 5, "state": 6, "country": 7, "continent": 8, "floor": 8}
+        card = {"Common": 1, "Uncommon": 1, "Rare": 2, "Very Rare": 3, "Mythic": 4, "Legendary": 5, "Unique": 8}
+        seen = set()
+        for f in mg.FLOORS:
+            res = mg.generate(f, "small", 4242, images=False)
+            beasts = mg.floor_bestiary(res.floor)
+            sec = res.markdown[res.markdown.index("## Combat"):]
+            self.assertIn("### Experience", sec, f"floor {f}")
+            self.assertIn("| 1 | ordinary mobs | 159 | 166 |", sec)
+            self.assertIn("| 3 | elites, mayors, hunters and borough bosses | 400 |", sec)
+            self.assertIn("| XP in all | 500 | 2,061 | 4,878 |", sec)
+            for b in beasts:
+                if f == 8:
+                    want = card[b.title]
+                elif b.tier == "mob" and b.name.startswith("Elite "):
+                    want = 3
+                else:
+                    want = max(rung[b.tier], rung.get(b.hit_tier, 0))
+                self.assertEqual(b.xp_tier, want, f"floor {f} {b.name} ({b.tier})")
+                self.assertEqual(b.xp, int(100 ** ((1 + b.level / 1000) * (1 + want / 10))), b.name)
+                seen.add(want)
+            rows = [ln for ln in res.markdown.split("\n") if ln.startswith("| ") and ln.count("|") == 15]
+            for b in beasts:
+                self.assertTrue(any(ln.startswith(f"| {b.name} | {b.where} | ") and ln.endswith(f"| {b.xp:,} |")
+                                    for ln in rows), f"floor {f} {b.name}")
+        self.assertTrue({1, 2, 3, 4, 8} <= seen, seen)
+
     def test_the_section_is_on_every_floor_and_shared(self):
         self.assertIn("## Combat", mg._SHARED_SECTIONS)
         for f in mg.FLOORS:
@@ -3889,7 +3999,8 @@ class CombatTest(unittest.TestCase):
             sec = md[md.index("## Combat"):]
             for line in ("| 0–4 | ×1 |", "| 15 | ×4 |", "| 20 and up | ×12 |",
                          "| elite | d8 | 1 |", "| city | d10 | 2 |", "| country | d100 | 3 |",
-                         "hits for 7d8+10, 41.5 on average and 66 at most.",
+                         "hits for 7d8+10, 41.5 on average and 66 at most, before the floor's multiplier.",
+                         "A mob that rolls 20 on the Eighth Floor does 100.",
                          "averages 29.5.", "a hit 60% of the time."):
                 self.assertIn(line, sec, f"floor {f}: {line}")
             self.assertNotIn("## Combat", mg.floor_body(md), f"floor {f}")
@@ -4415,6 +4526,940 @@ class CardRarityTest(unittest.TestCase):
             self.assertFalse({"mob", "totem"} & set(vars(z)))
 
 
+class RaceHomeTest(unittest.TestCase):
+    """Floor 8's Phase 3, the race home, with its rules written out here: the
+    countdown's last four days, from midnight on December 26th. Fewer than half
+    the region's squads have their key; each is dropped at a random point in the
+    region and races home to the stairwell by its own start, which the key opens
+    for it alone. Every other squad is a blocker, placed at a key-holder's door:
+    as many to a door as there are blockers to key-holders. A blocking squad
+    holds six totems, Common to Mythic, and a rival squad with a key races home
+    rather than blocking."""
+
+    RARITIES = ["Common", "Uncommon", "Rare", "Very Rare", "Mythic", "Legendary", "Unique"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.floors = {(size, seed): mg.generate(8, size, seed, images=False)
+                      for size in ("small", "medium", "large") for seed in range(1, 9)}
+
+    @staticmethod
+    def _split(totem):
+        name, rarity = totem.rsplit(" [", 1)
+        return name, rarity.rstrip("]")
+
+    def test_the_last_four_days(self):
+        for res in self.floors.values():
+            fl, md = res.floor, res.markdown
+            self.assertEqual(fl.race_home.days, 4)
+            self.assertEqual(mg.floor8_phases(fl), {1: (1, 14), 2: (15, 17), 3: (18, 21)})
+            self.assertIn("- **Countdown:** 21 days. Phase 1 runs days 1\u201314, Phase 2 days "
+                          "15\u201317 and Phase 3 days 18\u201321.", md)
+            self.assertIn("## Phase 3 \u2014 The Race Home\n\nDays 18\u201321, from midnight on "
+                          "December 26th until the floor collapses.", md)
+            self.assertIn("Phase 3 starts at midnight on December 26th and runs the countdown's "
+                          "last 4 days.", md)
+            # After Phase 2, before the rival squads it talks about.
+            self.assertLess(md.index("## Phase 2"), md.index("## Phase 3"))
+            self.assertLess(md.index("## Phase 3"), md.index("## Rival Squads"))
+        # A countdown set shorter squeezes the first two phases, never the last.
+        short = mg.generate(8, "small", 1, days=10, images=False)
+        self.assertEqual(mg.floor8_phases(short.floor), {1: (1, 5), 2: (6, 6), 3: (7, 10)})
+        self.assertIn("Phase 1 runs days 1\u20135, Phase 2 day 6 and Phase 3 days 7\u201310.",
+                      short.markdown)
+
+    def test_fewer_than_half_have_a_key(self):
+        for (size, seed), res in self.floors.items():
+            fl, rh, md, where = res.floor, res.floor.race_home, res.markdown, f"{size} seed {seed}"
+            self.assertTrue(1 <= rh.key_holders < fl.squads / 2, where)
+            self.assertTrue(0.24 <= rh.key_holders / fl.squads <= 0.46, where)
+            blockers = fl.squads - rh.key_holders
+            lo, hi = blockers // rh.key_holders, math.ceil(blockers / rh.key_holders)
+            self.assertIn(len(rh.at_your_door), {max(1, lo), hi}, where)
+            each = f"{lo} to a door" if lo == hi else f"{lo} or {hi} to a door"
+            self.assertIn(f"- **Key-holders:** {rh.key_holders} of the region's roughly {fl.squads} "
+                          f"squads have their key", md)
+            self.assertIn(f"- **Blockers:** the other {blockers} squads, {each}. A blocker is a squad "
+                          f"without a key.", md)
+
+    def test_the_drop_and_the_way_home(self):
+        R = 99
+        for (size, seed), res in self.floors.items():
+            fl, rh, md, where = res.floor, res.floor.race_home, res.markdown, f"{size} seed {seed}"
+            self.assertTrue(0 <= rh.drop_bearing < 360 and 0 <= rh.drop_km <= R, where)
+            drop, home, route = mg.race_home_way(fl)
+            near = next(z for z in fl.zones if z.stairwell == "near")
+            # The drop's zone is the one its point is in: the ring by how far
+            # out, the wedge by its bearing, wedge 1 north and clockwise.
+            ring = 1 if rh.drop_km <= 0.42 * R else 2 if rh.drop_km <= 0.72 * R else 3
+            self.assertEqual((drop.ring, drop.wedge), (ring, int(rh.drop_bearing // (360 / fl.wedges))), where)
+            # Home is a straight line to the middle of the stairwell's zone.
+            b = math.radians((near.wedge + 0.5) * 360 / fl.wedges)
+            sx, sy = 0.62 * 0.42 * R * math.sin(b), 0.62 * 0.42 * R * math.cos(b)
+            a = math.radians(rh.drop_bearing)
+            dx, dy = rh.drop_km * math.sin(a), rh.drop_km * math.cos(a)
+            self.assertEqual(home, max(1, round(math.hypot(sx - dx, sy - dy))), where)
+            self.assertEqual((route[0], route[-1]), (drop.label, near.label), where)
+            self.assertTrue(all(x != y for x, y in zip(route, route[1:])), where)
+            self.assertIn(f"- **Your drop:** {drop.label} (", md)
+            if drop is near:
+                self.assertIn(f"the zone your stairwell is in, {home} km ", md)
+            else:
+                self.assertIn(f"Your stairwell in {near.label} is {home} km "
+                              f"({max(1, round(home / 1.609))} mi) away in a straight line, about "
+                              f"{max(1, round(home / 5))} hours on foot at 5 km/h, through ", md)
+            svg = dict(mg.floor_svgs(fl))[""]
+            self.assertIn('stroke-dasharray="6 4"', svg, where)
+            self.assertIn(f"Phase 3: DROP is where you land; the dashed line runs {home} km", html.unescape(svg))
+
+    def test_the_rivals_and_who_is_at_your_door(self):
+        rivals_at_doors = rivals_with_keys = 0
+        for (size, seed), res in self.floors.items():
+            fl, rh, md, where = res.floor, res.floor.race_home, res.markdown, f"{size} seed {seed}"
+            names = {r.name for r in fl.rivals}
+            self.assertTrue(set(rh.rival_keys) <= names, where)
+            at_door = [b.name for b in rh.at_your_door]
+            self.assertEqual(len(at_door), len(set(at_door)), where)
+            self.assertFalse(set(at_door) & set(rh.rival_keys), f"{where}: a key-holder blocking")
+            self.assertEqual(len({b.tactic for b in rh.at_your_door}), len(at_door), where)
+            for b in rh.at_your_door:
+                self.assertEqual(len(set(b.totems)), 6, f"{where} {b.name}")
+                ranks = [self.RARITIES.index(self._split(t)[1]) for t in b.totems]
+                self.assertEqual(ranks, sorted(ranks, reverse=True), f"{where} {b.name}: rarest first")
+                self.assertLessEqual(max(ranks), self.RARITIES.index("Mythic"), where)
+                tiers = mg.FOLKLORE[fl.archetype]["creatures"]
+                for t in b.totems:
+                    name, rarity = self._split(t)
+                    self.assertIn(name, [mg.creature_name(c) for c in tiers[rarity]], where)
+                lo, hi = b.levels
+                self.assertTrue(64 <= lo <= hi <= 84, where)
+                self.assertIn(b.tactic, mg.BLOCKER_TACTICS, where)
+                if b.rival:
+                    rival = next(r for r in fl.rivals if r.name == b.name)
+                    self.assertEqual((b.logo, b.crawlers), (rival.logo, rival.size), where)
+                    self.assertTrue(set(rival.totems) <= set(b.totems), f"{where}: it keeps what it caught")
+                    rivals_at_doors += 1
+                else:
+                    self.assertTrue(2 <= b.crawlers <= 5, where)
+                    self.assertIn(b.name, mg.BLOCKER_SQUADS, where)
+                    self.assertNotIn(b.name, names, where)
+                    self.assertIn(b.logo, mg.BLOCKER_LOGOS, where)
+                self.assertIn(f"- **{b.name}** ({'rival squad; ' if b.rival else ''}logo: {b.logo}; "
+                              f"{b.crawlers} crawlers, Level {lo}\u2013{hi}). Totems: "
+                              f"{', '.join(b.totems)}. {b.tactic}", md)
+            rivals_with_keys += len(rh.rival_keys)
+            n = len(at_door)
+            self.assertIn(f"### At your door\n\n{n} squad{'s wait' if n != 1 else ' waits'} at your "
+                          f"stairwell door in ", md)
+            self.assertIn("- **No key?** Then you're blockers yourselves, in another region: see "
+                          "Phase 3 — Without a Key.", md)
+            self.assertIn("so a blocker's only way down is to take the key off it before the floor "
+                          "collapses.", md)
+        self.assertTrue(rivals_at_doors and rivals_with_keys)
+
+    def test_dealt_on_its_own(self):
+        """Nothing else on the floor moved, and a floor file from before Phase 3
+        gets the one a fresh build of its seed would."""
+        res = mg.generate(8, "medium", 4242, images=False)
+        base = mg.Generator8("medium", 4242, None).build()
+        mg.add_creatures(base)
+        mg.add_phase2(base)
+        mg.add_safe_rooms8(base)
+        mg.add_totem_traits(base)
+        bare = dataclasses.replace(res.floor, race_home=None, no_key=None, other_crawlers=[])
+        self.assertEqual(mg._to_data(bare), mg._to_data(base))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f8" + mg.FLOOR_FILE_SUFFIX)
+            mg.save_floor_file(res, path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            del data["data"]["race_home"]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            back = mg.open_floor_file(path)
+        self.assertEqual(back.markdown, res.markdown)
+
+    def test_its_words_are_no_threat_sign(self):
+        """A blocking squad's name, logo and tactic say how it fights, not what
+        the floor holds."""
+        owners, _ = mg._sign_index()
+        for text in mg.BLOCKER_SQUADS + mg.BLOCKER_LOGOS + mg.BLOCKER_TACTICS:
+            self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
+
+
+class Floor8RegionsTest(unittest.TestCase):
+    """Where a Floor 8 squad goes, with the books' counts written out here. It
+    picks its own region, from all over the Earth. Phase 2 offers it three other
+    regions ("at least two", the announcement says) and is fought in the one it
+    picks, on a map of its own, where the deckmasters, the vending machine and
+    the key are. A squad with its key goes back to its own region for Phase 3;
+    one without is offered two or three regions where key-holders are racing
+    home, and is placed at a key-holder's door in the one it picks, on a third
+    map. A pick is the first offered unless told, and another pick deals that
+    region again and nothing else."""
+
+    RARITIES = ["Common", "Uncommon", "Rare", "Very Rare", "Mythic", "Legendary", "Unique"]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.places = mg.f8_places()
+        cls.floors = {(size, seed): mg.generate(8, size, seed)
+                      for size in ("small", "medium", "large") for seed in range(1, 7)}
+
+    def test_the_squad_picks_where_it_starts(self):
+        self.assertEqual(len(self.places), sum(len(fk["places"]) for fk in mg.FOLKLORE.values()))
+        for text, place in (("Havana, Cuba", "Havana, Cuba"), ("havana", "Havana, Cuba"),
+                            ("  KYOTO ", "Kyoto, Japan"), ("Port-au", "Port-au-Prince, Haiti")):
+            fl = mg.generate(8, "small", 3, place=text, images=False).floor
+            self.assertEqual((fl.place, fl.archetype), (place, self.places[place]), text)
+        # A place says its region: the same zones as naming the region.
+        here = mg.generate(8, "small", 3, place="Havana", images=False).floor
+        there = mg.generate(8, "small", 3, region="Caribbean", images=False).floor
+        self.assertEqual(mg._to_data(here.zones), mg._to_data(there.zones))
+        for kw, said in (({"place": "Atlantis"}, "no Floor 8 place is called 'Atlantis'"),
+                         ({"place": "Sa"}, "no Floor 8 place is called 'Sa'"),
+                         ({"place": "Havana", "region": "East Asia"}, "Havana, Cuba is in Caribbean, not East Asia")):
+            with self.assertRaises(mg.MapgenError) as cm:
+                mg.generate(8, "small", 3, images=False, **kw)
+            self.assertIn(said, str(cm.exception))
+
+    def test_phase_2_offers_three_other_regions(self):
+        for (size, seed), res in self.floors.items():
+            fl, ph, md, where = res.floor, res.floor.phase2, res.markdown, f"{size} seed {seed}"
+            self.assertEqual(len(ph.options), 3, where)
+            regions = [self.places[p] for p in ph.options]
+            self.assertEqual(len(set(regions)), 3, f"{where}: two offers of one folklore")
+            self.assertNotIn(fl.archetype, regions, where)
+            self.assertEqual((ph.choice, ph.region.place), (ph.options[0], ph.options[0]), where)
+            self.assertEqual(ph.region.archetype, self.places[ph.choice], where)
+            self.assertEqual((ph.region.wedges, len(ph.region.zones)), (fl.wedges, 3 * fl.wedges), where)
+            self.assertIn(f"## Phase 2 — The Assault\n\nDays 15–17. Your squad leaves {fl.place} "
+                          f"for another region,", md)
+            self.assertIn(f"- **Offered:** {ph.options[0]}; {ph.options[1]}; or {ph.options[2]}. "
+                          f"This write-up takes **{ph.choice}**.", md)
+            self.assertIn(f"- **Phase 2 region:** {ph.choice} ({ph.region.archetype} folklore)", md)
+            self.assertIn("is offered 3 other regions and is sent to the one it picks.", md)
+
+    def test_the_deckmasters_are_in_phase_2s_region(self):
+        for (size, seed), res in self.floors.items():
+            fl, reg, md, where = res.floor, res.floor.phase2.region, res.markdown, f"{size} seed {seed}"
+            self.assertFalse(any(z.deckmasters or z.vending or z.key for z in fl.zones), where)
+            self.assertEqual(sorted(d for z in reg.zones for d in z.deckmasters), list(range(1, 10)), where)
+            for d in fl.deckmasters:
+                z = next(z for z in reg.zones if z.label == d.zone)
+                self.assertIn(d.number, z.deckmasters, where)
+                self.assertEqual(z.ring, 1 if d.number <= 3 else 2 if d.number <= 6 else 3, where)
+                self.assertIn(f"| {d.number} | {d.level} | {d.zone} |", md)
+            vend, key = [z for z in reg.zones if z.vending], [z for z in reg.zones if z.key]
+            self.assertEqual((len(vend), len(key)), (1, 1), where)
+            self.assertEqual((vend[0].ring, key[0].ring), (2, 2), where)
+            self.assertIsNot(vend[0], key[0], where)
+            self.assertTrue(10 <= key[0].key_km <= 15, where)
+            self.assertEqual(sorted(z.stairwell for z in reg.zones if z.stairwell), ["far", "near"], where)
+            # Its zones are written up under its city's name, with its own folklore.
+            tiers = mg.FOLKLORE[reg.archetype]["creatures"]
+            city = reg.place.split(",")[0]
+            for z in reg.zones:
+                head = md.index(f"#### {city} {z.label} (")
+                self.assertGreater(head, md.index("## Phase 2 — The Assault"), where)
+                for card in z.creatures:
+                    self.assertIn(card.name, tiers[card.rarity], where)
+                    self.assertIn(f"  - **{card.rarity}:** {card.name}. Totem: summon {card.duration}. "
+                                  f"{card.ability}", md[head:])
+                if z.deckmasters:
+                    self.assertIn("deckmaster " + ", ".join(f"#{d}" for d in z.deckmasters),
+                                  md[head:md.index("\n", head)], where)
+            maps = dict(res.svgs)
+            self.assertNotIn(">DM #", maps[""], where)
+            self.assertNotIn(">VENDING<", maps[""], where)
+            self.assertEqual(maps["_phase2"].count(">VENDING<"), 1, where)
+            self.assertIn(f"These stairwells aren't yours: your key opens the one in {fl.place}.",
+                          html.unescape(maps["_phase2"]))
+
+    def test_another_pick_deals_only_that_region(self):
+        base = self.floors[("medium", 2)]
+        opts, strip = base.floor.phase2.options, lambda fl, **kw: mg._to_data(dataclasses.replace(fl, **kw))
+        ladder = lambda fl: [(d.number, d.level, d.bodyguards, d.quirk) for d in fl.deckmasters]
+        for pick in ("2", opts[1], opts[1].split(",")[0].lower()):
+            other = mg.generate(8, "medium", 2, phase2=pick, images=False).floor
+            self.assertEqual((other.phase2.choice, other.phase2.region.place), (opts[1], opts[1]), pick)
+            self.assertEqual(other.phase2.options, opts)
+            self.assertEqual(strip(other, phase2=None, deckmasters=[]),
+                             strip(base.floor, phase2=None, deckmasters=[]), "something else moved")
+            self.assertEqual(ladder(other), ladder(base.floor))
+        nk = base.floor.no_key
+        other = mg.generate(8, "medium", 2, phase3="2", images=False).floor
+        self.assertEqual((other.no_key.choice, other.no_key.region.place), (nk.options[1], nk.options[1]))
+        self.assertEqual(strip(other, no_key=None), strip(base.floor, no_key=None))
+        # A place that wasn't offered will do, and the write-up says whose call it was.
+        free = next(p for p in self.places if p != base.floor.place and p not in opts)
+        res = mg.generate(8, "medium", 2, phase2=free, images=False)
+        self.assertEqual(res.floor.phase2.region.place, free)
+        self.assertIn(f"This write-up takes **{free}**, which wasn't offered: the DM's call.", res.markdown)
+        for kw, said in (({"phase2": "4"}, "Phase 2 offers 3 regions on this seed"),
+                         ({"phase3": "9"}, f"Phase 3 offers {len(nk.options)} regions on this seed"),
+                         ({"phase2": base.floor.place}, "somewhere other than where the squad started"),
+                         ({"phase3": "Atlantis"}, "Phase 3: no Floor 8 place is called 'Atlantis'")):
+            with self.assertRaises(mg.MapgenError) as cm:
+                mg.generate(8, "medium", 2, images=False, **kw)
+            self.assertIn(said, str(cm.exception))
+
+    def test_without_a_key(self):
+        counts = set()
+        for (size, seed), res in self.floors.items():
+            fl, nk, md, where = res.floor, res.floor.no_key, res.markdown, f"{size} seed {seed}"
+            reg = nk.region
+            counts.add(len(nk.options))
+            self.assertEqual(len(set(nk.options)), len(nk.options), where)
+            self.assertFalse({fl.place, *fl.phase2.options} & set(nk.options), where)
+            self.assertEqual((nk.choice, reg.place), (nk.options[0], nk.options[0]), where)
+            self.assertTrue(1 <= nk.key_holders < nk.squads / 2, where)
+            self.assertEqual(len(nk.holders), {"small": 2, "medium": 3, "large": 4}[size], where)
+            names = [h.name for h in nk.holders] + [b.name for b in nk.with_you]
+            self.assertEqual(len(set(names)), len(names), where)
+            self.assertFalse(set(names) & ({r.name for r in fl.rivals}
+                                           | {b.name for b in fl.race_home.at_your_door}), where)
+            tiers = mg.FOLKLORE[reg.archetype]["creatures"]
+            for squad in nk.holders + nk.with_you:
+                self.assertEqual(len(set(squad.totems)), 6, f"{where} {squad.name}")
+                ranks = []
+                for totem in squad.totems:
+                    name, rarity = totem.rsplit(" [", 1)
+                    self.assertIn(name, [mg.creature_name(c) for c in tiers[rarity.rstrip("]")]], where)
+                    ranks.append(self.RARITIES.index(rarity.rstrip("]")))
+                self.assertEqual(ranks, sorted(ranks, reverse=True), f"{where} {squad.name}: rarest first")
+                self.assertTrue(2 <= squad.crawlers <= 5, where)
+            for k, h in enumerate(nk.holders, start=1):
+                lo, hi = h.levels
+                self.assertTrue(70 <= lo <= hi <= 90, where)
+                self.assertIn(h.stairwell, ("near", "far"), where)
+                self.assertTrue(0 <= h.drop_bearing < 360 and 0 <= h.drop_km <= 99 and h.blockers >= 1, where)
+                self.assertIn(h.plan, mg.HOLDER_PLANS, where)
+                drop, home, route = mg.way_home8(reg, h.drop_bearing, h.drop_km, h.stairwell)
+                door = next(z for z in reg.zones if z.stairwell == h.stairwell)
+                self.assertEqual((route[0], route[-1]), (drop.label, door.label), where)
+                line = next(x for x in md.splitlines() if x.startswith(f"- **{k}. {h.name}** (logo: {h.logo}; "))
+                self.assertIn(f"Level {lo}–{hi}). Totems: {', '.join(h.totems)}. Dropped in {drop.label} (", line)
+                self.assertIn(f"{home} km ({max(1, round(home / 1.609))} mi) away in a straight line", line)
+                self.assertIn(f"{h.blockers} squad{'s' if h.blockers != 1 else ''} at its door"
+                              + (", yours among them. " if h.name == nk.door else ". ") + h.plan, line)
+            self.assertEqual(len({h.plan for h in nk.holders}), len(nk.holders), where)
+            mine = next(h for h in nk.holders if h.name == nk.door)
+            self.assertEqual(len(nk.with_you), min(3, mine.blockers - 1), where)
+            for b in nk.with_you:
+                self.assertTrue(64 <= b.levels[0] <= b.levels[1] <= 84, where)
+            door = next(z for z in reg.zones if z.stairwell == mine.stairwell)
+            self.assertIn(f"- **Your door:** {mg.possessive(nk.door)}, the {mine.stairwell} stairwell in "
+                          f"{door.label} (", md)
+            self.assertIn(f"## Phase 3 — Without a Key\n\nNo key by midnight on December 26th, and your "
+                          f"squad is offered {len(nk.options)} regions where key-holders are racing home.", md)
+            self.assertIn("One key takes one squad down", md)
+            self.assertLess(md.index("## Phase 3 — The Race Home"), md.index("## Phase 3 — Without a Key"))
+            self.assertLess(md.index("## Phase 3 — Without a Key"), md.index("## Rival Squads"))
+            city = reg.place.split(",")[0]
+            for z in reg.zones:
+                self.assertIn(f"#### {city} {z.label} (", md, where)
+        self.assertEqual(counts, {2, 3}, "a squad without a key is offered two or three regions")
+
+    def test_three_maps(self):
+        for (size, seed), res in self.floors.items():
+            fl, where = res.floor, f"{size} seed {seed}"
+            self.assertEqual([s for s, _ in res.svgs], ["", "_phase2", "_phase3"], where)
+            self.assertEqual([mg.map_title(s) for s, _ in res.svgs],
+                             ["Main map", "Phase 2 region", "Phase 3 region, without a key"])
+            self.assertEqual([mg.map_section(res.markdown, 8, s) for s, _ in res.svgs],
+                             ["Phase 1 — Zones", "Phase 2 — The Assault", "Phase 3 — Without a Key"])
+            maps = {s: html.unescape(svg) for s, svg in res.svgs}
+            self.assertIn(f">Floor 8 — {fl.place}<", maps[""])
+            self.assertIn(f">Floor 8, Phase 2 — {fl.phase2.choice}<", maps["_phase2"])
+            self.assertIn(f">Floor 8, Phase 3 without a key — {fl.no_key.choice}<", maps["_phase3"])
+            # The key-holders' drops, each with its line home; none on Phase 2's map.
+            self.assertEqual(maps["_phase3"].count('stroke-dasharray="6 4"'), len(fl.no_key.holders), where)
+            self.assertNotIn("stroke-dasharray", maps["_phase2"], where)
+            for h in fl.no_key.holders:
+                self.assertIn(f">{mg._fit(h.name, 18)}<", maps["_phase3"], where)
+            self.assertIn(f"You're placed at {mg.possessive(fl.no_key.door)} door (", maps["_phase3"])
+            self.assertEqual([mg.part_map(fl, p) for p in (("zones", 0), ("deckmasters", 0),
+                                                           ("phase2", "region", "zones", 0),
+                                                           ("no_key", "holders", 0), ("race_home",))],
+                             [None, "_phase2", "_phase2", "_phase3", None])
+            # Every region's creatures are statted, each under its own city.
+            for reg in (fl.phase2.region, fl.no_key.region):
+                self.assertIn(f"{reg.place.split(',')[0]}, zone R1W1", res.markdown, where)
+
+    def test_changing_a_choice_in_the_panel(self):
+        res = mg.generate(8, "small", 5)
+        fl, opts = res.floor, res.floor.phase2.options
+        fields = {f.key: f for f in mg.edit_fields(fl.phase2)}
+        self.assertTrue(fields["options"].locked and not fields["choice"].locked)
+        mg.edit_set(fl, ["phase2", "choice"], "3")
+        back = mg.redraw_floor(res)
+        self.assertEqual((fl.phase2.choice, fl.phase2.region.place), (opts[2], opts[2]))
+        fresh = mg.generate(8, "small", 5, phase2="3")
+        self.assertEqual((back.markdown, back.svgs), (fresh.markdown, fresh.svgs))
+        # A pick that names no place is put back as it was.
+        mg.edit_set(fl, ["phase2", "choice"], "Rewritten at the table")
+        again = mg.redraw_floor(back)
+        self.assertEqual(fl.phase2.choice, opts[2])
+        self.assertEqual(again.markdown, back.markdown)
+        # The same for a squad without a key, by name.
+        last = fl.no_key.options[-1]
+        mg.edit_set(fl, ["no_key", "choice"], last.split(",")[0])
+        third = mg.redraw_floor(again)
+        self.assertEqual((fl.no_key.choice, fl.no_key.region.place), (last, last))
+        self.assertIn(f"Floor 8, Phase 3 without a key — {last}", html.unescape(dict(third.svgs)["_phase3"]))
+
+    def test_an_older_floor_file_gets_them(self):
+        """A floor file from before Phase 2 had a region of its own has the
+        deckmasters in the squad's own zones: they are lifted out, and the file
+        draws as a fresh build of its seed does."""
+        res = mg.generate(8, "medium", 4242)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f8" + mg.FLOOR_FILE_SUFFIX)
+            mg.save_floor_file(res, path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            del data["data"]["phase2"], data["data"]["no_key"]
+            zones = data["data"]["zones"]
+            zones[0]["deckmasters"] = [1, 2]
+            middle = [z for z in zones if z["ring"] == 2]
+            middle[0]["vending"], middle[1]["key"], middle[1]["key_km"] = True, True, 12
+            for d in data["data"]["deckmasters"]:
+                d["zone"] = "R1W1"
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            back = mg.open_floor_file(path)
+        self.assertEqual((back.markdown, back.svgs), (res.markdown, res.svgs))
+
+    def test_their_words_are_no_threat_sign(self):
+        owners, _ = mg._sign_index()
+        for text in mg.HOLDER_PLANS:
+            self.assertFalse(set(re.findall(r"[a-z]+", text.lower())) & set(owners), text)
+
+
+class Floor8LegendStatsTest(unittest.TestCase):
+    """Floor 8's Legendaries and Uniques are in the Bestiary with stats, in
+    every region: a Legendary on a county boss's points, and a Unique, a
+    demigod in the books, on a floor boss's, the most there is; neither poorly
+    built. Each hits as a mob does, one attack a round of an elite's die, and
+    the floor's multiplier does the rest."""
+
+    TIER = {"Legendary": "county", "Unique": "floor"}
+
+    def test_every_legendary_and_unique_is_statted(self):
+        for size in ("small", "medium", "large"):
+            for seed in (1, 2, 3):
+                res = mg.generate(8, size, seed, images=False)
+                fl, where = res.floor, f"{size} seed {seed}"
+                beasts = mg.floor_bestiary(fl)
+                want = []
+                for city, reg in (("", fl), (fl.phase2.region.place.split(",")[0] + ", ", fl.phase2.region),
+                                  (fl.no_key.region.place.split(",")[0] + ", ", fl.no_key.region)):
+                    for z in reg.zones:
+                        for rarity, text, level in (("Legendary", z.legendary, z.legendary_level),
+                                                    ("Unique", z.unique, z.unique_level)):
+                            if text:
+                                name = mg.creature_name(text)
+                                want.append((rarity, name[0].upper() + name[1:], f"{city}zone {z.label}", level))
+                got = [(b.title, b.name, b.where, b.level) for b in beasts if b.tier != "mob"]
+                self.assertEqual(got, want, where)
+                self.assertEqual(sum(r == "Unique" for r, *_ in want), 3, where)
+                points = mg.MOB_BUILDS["tier_points"]
+                for b in (b for b in beasts if b.tier != "mob"):
+                    self.assertEqual(b.tier, self.TIER[b.title], where)
+                    self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points[b.tier] * b.level, where)
+                    self.assertEqual(b.poor, "", where)
+                    self.assertEqual((b.is_boss, b.attacks, b.dice), (False, 1, (1 + b.level // 5, 8)), where)
+                    self.assertEqual(b.hit[0], int((b.dice[0] * 8 + b.flat) * 5), where)
+                    s = b.stats
+                    self.assertIn(f"| {b.name} | {b.where} | {b.level} | {b.title}, "
+                                  f"{b.kind} | {s['STR']} | {s['DEX']} | {s['CON']} | {s['INT']} | "
+                                  f"{s['CHA']} | {b.hp:,} |", res.markdown, where)
+                # The zones' own creatures are still mobs, two a zone.
+                self.assertEqual(sum(b.tier == "mob" for b in beasts), 3 * 2 * 3 * fl.wedges, where)
+                self.assertIn("### Bosses against a party", res.markdown)
+                self.assertEqual(self.TIER["Unique"], max(points, key=points.get), where)
+                self.assertEqual(res.markdown.count("Stats are in the Bestiary."), len(want), where)
+
+    def test_a_crew_level_moves_them(self):
+        def rows(res):
+            with mg.crew_levels(8, res.floor.crew_level):
+                return [b for b in mg.floor_bestiary(res.floor) if b.tier != "mob"]
+        was, now = rows(mg.generate(8, "medium", 42, images=False)), rows(mg.generate(8, "medium", 42, crew=100, images=False))
+        self.assertEqual([(b.name, b.kind, b.level + 30) for b in was], [(b.name, b.kind, b.level) for b in now])
+
+
+class Floor8TotemTest(unittest.TestCase):
+    """Floor 8's totems are worth catching, and worth catching together. A
+    zone's creature is statted by its card's rarity, on more points than an
+    ordinary mob and harder dice the rarer it is. Every card has a bond or two
+    out of eighteen, the creature's own wherever it is caught and given by what
+    the creature is; bonds out together do more, each pairs with another, and
+    each is strong against two. A Mythic, Legendary or Unique card has a
+    personality."""
+
+    BUILD = {"Common": (2, 6, 1), "Uncommon": (2, 8, 1), "Rare": (3, 8, 1),
+             "Very Rare": (3, 8, 1), "Mythic": (4, 8, 1)}        # points a level, die, attacks
+    MINDED = ("Mythic", "Legendary", "Unique")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.floors = {(size, seed): mg.generate(8, size, seed, images=False)
+                      for size in ("small", "medium", "large") for seed in (1, 2, 3)}
+
+    @staticmethod
+    def _regions(fl):
+        return (fl, fl.phase2.region, fl.no_key.region)
+
+    @staticmethod
+    def _cards(reg):
+        return [c for z in reg.zones for c in z.creatures + [x for x in (z.legendary_card, z.unique_card) if x]]
+
+    def test_a_creature_is_statted_by_its_cards_rarity(self):
+        for (size, seed), res in self.floors.items():
+            fl, where = res.floor, f"{size} seed {seed}"
+            beasts = [b for b in mg.floor_bestiary(fl) if b.tier == "mob"]
+            cards = [c for reg in self._regions(fl) for z in reg.zones for c in z.creatures]
+            self.assertEqual([b.title for b in beasts], [c.rarity for c in cards], where)
+            for b in beasts:
+                points, die, attacks = self.BUILD[b.title]
+                self.assertEqual(b.points, 5 * mg.MOB_BUILDS["base"] + points * b.level, f"{where} {b.name}")
+                self.assertEqual((b.dice[1], b.attacks), (die, attacks), f"{where} {b.name}")
+                if b.title not in ("Common", "Uncommon"):
+                    self.assertEqual(b.poor, "", f"{where} {b.name}")
+                self.assertIn(f"| {b.name} | {b.where} | {b.level} ({b.band[0]}–{b.band[1]}) | {b.title}, "
+                              f"{b.kind}", res.markdown, where)
+            self.assertIn("Common 2, Uncommon 2, Rare 3, Very Rare 3, Mythic 4, Legendary 5, Unique 9 a level.",
+                          res.markdown)
+            self.assertIn("Every one hits as a mob does, one attack a round, a Legendary and a Unique included.",
+                          res.markdown)
+            # Nothing on the floor has more than one attack a round.
+            self.assertEqual({b.attacks for b in mg.floor_bestiary(fl)}, {1}, where)
+            # An ordinary crawler is still read from the zones' own creatures.
+            self.assertTrue(mg.party_levels(8, mg.floor_bestiary(fl))[2], where)
+
+    def test_rarer_is_stronger(self):
+        """At one level, each rarity's hardest round is no softer than the one below's."""
+        was = 0
+        for rarity, (points, hits) in mg.FLOOR8_CFG["card_builds"].items():
+            b = mg.build_mob("Kelpies", 60, per_level=points, hit_tier=hits, well_built=True)
+            self.assertGreaterEqual(b.round_max, was, rarity)
+            was = b.round_max
+        plain = mg.build_mob("Kelpies", 60, well_built=True)
+        common = mg.build_mob("Kelpies", 60, per_level=2, hit_tier="ordinary", well_built=True)
+        self.assertGreater(common.hp, plain.hp)
+
+    def test_every_card_has_a_bond(self):
+        bonds = [b["name"] for b in mg.TOTEM_BONDS]
+        self.assertEqual((len(bonds), len(set(bonds))), (18, 18))
+        # Each pairs with another, round in one ring of all eighteen.
+        nxt = {b["name"]: b["with"] for b in mg.TOTEM_BONDS}
+        ring, at = [], bonds[0]
+        while at not in ring:
+            ring.append(at)
+            at = nxt[at]
+        self.assertEqual(sorted(ring), sorted(bonds))
+        # Each is strong against two others, and two others are strong against it.
+        beaten = collections.Counter()
+        for b in mg.TOTEM_BONDS:
+            self.assertEqual(len(set(b["strong"])), 2, b["name"])
+            self.assertTrue(set(b["strong"]) <= set(bonds) - {b["name"]}, b["name"])
+            beaten.update(b["strong"])
+        self.assertEqual(dict(beaten), {b: 2 for b in bonds})
+        self.assertFalse([(a["name"], x) for a in mg.TOTEM_BONDS for x in a["strong"]
+                          if a["name"] in next(b for b in mg.TOTEM_BONDS if b["name"] == x)["strong"]],
+                         "two bonds each strong against the other")
+        # Every creature in the bank has its own bond or two, by what it is.
+        used = collections.Counter()
+        for fk in mg.FOLKLORE.values():
+            for tier in fk["creatures"].values():
+                for text in tier:
+                    mine = mg.CREATURE_BONDS.get(mg.creature_name(text))
+                    self.assertTrue(mine and 1 <= len(mine) <= 2 and len(set(mine)) == len(mine), text)
+                    self.assertTrue(set(mine) <= set(bonds), text)
+                    self.assertEqual(mg.card_bond(text), " + ".join(mine), text)
+                    used.update(mine)
+        self.assertEqual(set(used), set(bonds))
+        for who, want in (("Killer Whales", "Tide + Hollow"), ("Fire Salamanders", "Ember"),
+                          ("the Yeti", "Rime + Brawl"), ("Wolf Spiders", "Hive + Hollow"),
+                          ("a Thunderbird", "Spark + Gale")):
+            self.assertEqual(mg.card_bond(who), want)
+        self.assertEqual(mg.card_bond("Kelpies (water horses)"), mg.card_bond("kelpies"))
+        # One the bank doesn't know still gets a bond, the same each time.
+        self.assertIn(mg.card_bond("Table Lamps"), bonds)
+        self.assertEqual(mg.card_bond("Table Lamps"), mg.card_bond("table lamps (very bright)"))
+        self.assertEqual(mg.card_bonds("Tide + Veil"), ["Tide", "Veil"])
+        self.assertEqual(mg.card_bonds("Tide, Veil"), ["Tide", "Veil"])
+        two = 0
+        for (size, seed), res in self.floors.items():
+            for reg in self._regions(res.floor):
+                for card in self._cards(reg):
+                    self.assertEqual(card.bond, mg.card_bond(card.name), card.name)
+                    two += len(mg.card_bonds(card)) == 2
+        self.assertTrue(two)
+
+    def test_a_high_card_has_a_personality(self):
+        known = [p["name"] for p in mg.TOTEM_PERSONALITIES]
+        for (size, seed), res in self.floors.items():
+            for reg in self._regions(res.floor):
+                where = f"{size} seed {seed}, {reg.place}"
+                for card in self._cards(reg):
+                    self.assertEqual(bool(card.personality), card.rarity in self.MINDED, f"{where} {card.name}")
+                    if card.personality:
+                        self.assertIn(card.personality, known, where)
+                for z in reg.zones:
+                    self.assertEqual((z.legendary_card is not None, z.unique_card is not None),
+                                     (bool(z.legendary), bool(z.unique)), f"{where} {z.label}")
+                    for card, rarity in ((z.legendary_card, "Legendary"), (z.unique_card, "Unique")):
+                        if card is not None:
+                            self.assertEqual(card.rarity, rarity, where)
+                            self.assertIn(card.ability, mg.TOTEM_ABILITIES, where)
+
+    def test_they_are_in_the_write_up(self):
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            self.assertLess(md.index("## Floor Rules"), md.index("## Totem Synergies"))
+            self.assertLess(md.index("## Totem Synergies"), md.index("## Phase 1 — Zones"))
+            for b in mg.TOTEM_BONDS:
+                self.assertIn(f"| **{b['name']}** | {b['of']} | {b['two']} | {b['three']} | With {b['with']}: "
+                              f"{b['paired']} | {b['strong'][0]} and {b['strong'][1]} |", md)
+            self.assertIn("deals 25% more damage to a totem or creature of a bond its own is strong against", md)
+            for reg in self._regions(fl):
+                self.assertIn(f"### Bonds in {reg.place}", md, where)
+                for card in self._cards(reg):
+                    line = next(ln for ln in md.split("\n")
+                                if f"Totem: summon {card.duration}. {card.ability} "
+                                   f"{'Bonds' if '+' in card.bond else 'Bond'}: {card.bond}." in ln
+                                and (card.rarity in self.MINDED) == ("Personality:" in ln))
+                    if card.personality:
+                        plays = next(p["plays"] for p in mg.TOTEM_PERSONALITIES if p["name"] == card.personality)
+                        self.assertIn(f"Personality: {card.personality}: {plays}", md, where)
+                        self.assertIn(f"- **{card.personality}:** {plays}", md, where)
+                    mine = mg.card_bonds(card)
+                    for bond in mine:
+                        also = [b for b in mine if b != bond]
+                        row = next(ln for ln in md[md.index(f"### Bonds in {reg.place}"):].split("\n")
+                                   if ln.startswith(f"- **{bond}:** "))
+                        self.assertIn(f"{mg.creature_name(card.name)} ({card.rarity}"
+                                      + (f", also {also[0]})" if also else ")"), row, where)
+
+    def test_dealt_on_their_own_and_kept(self):
+        res = mg.generate(8, "medium", 4242)
+        data = json.loads(json.dumps(mg.floor_file_data(res)))
+        regions = (data["data"], data["data"]["phase2"]["region"], data["data"]["no_key"]["region"])
+        for reg in regions:
+            for z in reg["zones"]:
+                del z["legendary_card"], z["unique_card"]
+                for card in z["creatures"]:
+                    del card["bond"], card["personality"]
+        back = mg.render_floor_data(data)
+        self.assertEqual((back.markdown, back.svgs), (res.markdown, res.svgs))
+        # A region has the same cards however the squad reaches it.
+        other = mg.generate(8, "medium", 4242, phase3="2", images=False).floor
+        self.assertEqual(mg._to_data(other.phase2.region.zones), mg._to_data(res.floor.phase2.region.zones))
+        # The DM's own bond and personality are kept and written out.
+        fl = res.floor
+        zi = next(i for i, z in enumerate(fl.zones) if z.unique)
+        mg.edit_set(fl, ["zones", zi, "unique_card", "personality"], "Homesick")
+        mg.edit_set(fl, ["zones", zi, "unique_card", "bond"], "Moon, Rime")
+        md = mg.redraw_floor(res).markdown
+        self.assertIn("Bonds: Moon + Rime. Personality: Homesick.", md)
+        self.assertIn("- **Homesick**", md)
+        self.assertIn(f"- **Moon:** {mg.creature_name(fl.zones[zi].unique)} (Unique, also Rime)", md)
+
+
+class Floor8SafeRoomsTest(unittest.TestCase):
+    """Where Floor 8's safe rooms are. A region has two, four or eight by the
+    floor's size, the squad's own and each one it goes to alike. The first is
+    a short walk from the starting structure; the rest are spread over the
+    rings and wedges. Each is in its zone's write-up and numbered on its
+    region's map."""
+
+    COUNT = {"small": 2, "medium": 4, "large": 8}
+    SQUARE = 'fill="#3a6ea5"'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.floors = {(size, seed): mg.generate(8, size, seed)
+                      for size in ("small", "medium", "large") for seed in range(1, 7)}
+
+    @staticmethod
+    def _regions(fl):
+        return (((), fl), (("phase2", "region"), fl.phase2.region), (("no_key", "region"), fl.no_key.region))
+
+    def test_two_four_or_eight_in_every_region(self):
+        for (size, seed), res in self.floors.items():
+            for _, reg in self._regions(res.floor):
+                where = f"{size} seed {seed}, {reg.place}"
+                rooms = reg.safe_rooms
+                self.assertEqual(len(rooms), self.COUNT[size], where)
+                for r in rooms:
+                    self.assertTrue(0 <= r.bearing < 360 and 0 < r.km <= mg.FLOOR8_CFG["radius_km"], where)
+                    self.assertIn(r.what, [w for ws in mg.SAFE_ROOMS8.values() for w in ws], where)
+                self.assertEqual(len({r.what for r in rooms}), len(rooms), f"{where}: one place twice")
+
+    def test_the_first_is_by_the_start_and_the_rest_are_spread_out(self):
+        for (size, seed), res in self.floors.items():
+            for _, reg in self._regions(res.floor):
+                where = f"{size} seed {seed}, {reg.place}"
+                found = mg.safe_rooms_in8(reg)
+                self.assertEqual([k for k, _, _ in found], list(range(1, len(found) + 1)), where)
+                self.assertTrue(4 <= found[0][1].km <= 9, where)
+                # Round the rings in turn: the first by the start, then middle, outer, inner.
+                self.assertEqual([z.ring for _, _, z in found], [1, 2, 3, 1, 2, 3, 1, 2][:len(found)], where)
+                # No wedge has a second until every wedge has one.
+                wedges = [z.wedge for _, _, z in found[1:]]
+                self.assertEqual(len(set(wedges)), len(wedges), where)
+                # What it is suits its ring: a village pub is not downtown.
+                for _, r, z in found:
+                    self.assertIn(r.what, mg.SAFE_ROOMS8[str(z.ring)], where)
+
+    def test_they_are_in_the_write_up(self):
+        for (size, seed), res in self.floors.items():
+            fl, md = res.floor, res.markdown
+            for base, reg in self._regions(fl):
+                where = f"{size} seed {seed}, {reg.place}"
+                n = self.COUNT[size]
+                first = mg.safe_rooms_in8(reg)[0]
+                self.assertIn(f"- **Safe rooms:** {n}, numbered on the map, by distance and direction "
+                              f"from the starting structure: 1 in {first[2].label} ({first[1].km} km ", md, where)
+                city = "" if reg is fl else reg.place.split(",")[0] + " "
+                for z in reg.zones:
+                    mine = mg.safe_rooms_in8(reg, z)
+                    head = next(ln for ln in md.split("\n") if ln.startswith(f"#### {city}{z.label} ("))
+                    self.assertEqual("SAFE ROOM" in head, bool(mine), f"{where} {z.label}")
+                    self.assertEqual(f"SAFE ROOM x{len(mine)}" in head, len(mine) > 1, f"{where} {z.label}")
+                for k, r, z in mg.safe_rooms_in8(reg):
+                    self.assertIn(f"- **Safe room {k}:** {r.what}, {r.km} km {mg._compass8(r.bearing)} "
+                                  f"of the starting structure.", md, where)
+            self.assertEqual(md.count("- **Safe rooms:** "), 3, f"{size} seed {seed}")
+            self.assertEqual(md.count("- **Safe room "), 3 * self.COUNT[size], f"{size} seed {seed}")
+
+    def test_they_are_numbered_on_each_map(self):
+        for (size, seed), res in self.floors.items():
+            fl, where = res.floor, f"{size} seed {seed}"
+            for (base, reg), (suffix, svg) in zip(self._regions(fl), res.svgs):
+                # One square each, and one for the key.
+                self.assertEqual(svg.count(self.SQUARE), self.COUNT[size] + 1, f"{where} {suffix}")
+                self.assertIn(">safe room<", svg, f"{where} {suffix}")
+                hits = [h for h in mg.map_hits(fl, suffix) if "safe_rooms" in h.path]
+                self.assertEqual([h.path for h in hits],
+                                 [base + ("safe_rooms", k) for k in range(self.COUNT[size])], f"{where} {suffix}")
+                # A square is in the slice of the zone it is said to be in.
+                zones = [h for h in mg.map_hits(fl, suffix) if len(h.path) > 1 and h.path[-2] == "zones"]
+                for h, (k, r, z) in zip(hits, mg.safe_rooms_in8(reg)):
+                    x, y = h.box[0] + h.box[2] / 2, h.box[1] + h.box[3] / 2
+                    under = next((zh for zh in zones if zh.contains(x, y)), None)
+                    if under is None:       # the first can be right by the start, inside every slice
+                        self.assertEqual(k, 1, f"{where} {suffix}")
+                    else:
+                        self.assertIs(reg.zones[under.path[-1]], z, f"{where} {suffix}")
+            self.assertEqual(mg.part_map(fl, ("phase2", "region", "safe_rooms", 0)), "_phase2")
+            self.assertEqual(mg.part_map(fl, ("no_key", "region", "safe_rooms", 0)), "_phase3")
+
+    def test_nothing_else_on_the_floor_moved(self):
+        """They are dealt on a stream of their own: a floor with its safe rooms
+        taken away is what it was before it had any, but for their lines."""
+        res = mg.generate(8, "medium", 42)
+        bare = mg.render_floor_data(json.loads(json.dumps(mg.floor_file_data(res))))
+        for _, reg in self._regions(bare.floor):
+            reg.safe_rooms = []
+        without = mg.redraw_floor(bare).markdown
+        self.assertIn("- **Safe rooms:** none.", without)
+
+        def rest(md):
+            lines = [ln for ln in md.split("\n") if not ln.startswith("- **Safe room")]
+            return [re.sub(r" — $", "", re.sub(r"SAFE ROOM( x\d)?(; )?", "", ln)).rstrip("; ") if ln.startswith("#### ") else ln for ln in lines]
+        self.assertEqual(rest(res.markdown), rest(without))
+        self.assertNotEqual(res.markdown, without)
+
+    def test_a_region_keeps_its_safe_rooms_however_it_is_reached(self):
+        a = mg.generate(8, "large", 9, images=False).floor
+        b = mg.generate(8, "large", 9, phase2="2", images=False).floor
+        b2 = mg.generate(8, "large", 9, phase2="2", crew=100, images=False).floor
+        self.assertEqual(mg._to_data(a.safe_rooms), mg._to_data(b.safe_rooms))
+        self.assertNotEqual(mg._to_data(a.phase2.region.safe_rooms), mg._to_data(b.phase2.region.safe_rooms))
+        self.assertEqual(mg._to_data(b.phase2.region.safe_rooms), mg._to_data(b2.phase2.region.safe_rooms))
+        # A region dealt again on a changed pick has its own.
+        res = mg.generate(8, "large", 9)
+        mg.edit_set(res.floor, ["phase2", "choice"], "2")
+        mg.redraw_floor(res)
+        self.assertEqual(mg._to_data(res.floor.phase2.region.safe_rooms),
+                         mg._to_data(b.phase2.region.safe_rooms))
+
+    def test_an_older_floor_file_gets_them(self):
+        res = mg.generate(8, "medium", 4242)
+        data = json.loads(json.dumps(mg.floor_file_data(res)))
+        for part in (data["data"], data["data"]["phase2"]["region"], data["data"]["no_key"]["region"]):
+            del part["safe_rooms"]
+        back = mg.render_floor_data(data)
+        self.assertEqual((back.markdown, back.svgs), (res.markdown, res.svgs))
+
+    def test_a_safe_room_moved_in_the_panel_moves_zone(self):
+        res = mg.generate(8, "small", 5)
+        fl = res.floor
+        fields = {f.key: f for f in mg.edit_fields(fl.safe_rooms[1])}
+        self.assertEqual(set(fields), {"what", "bearing", "km"})
+        self.assertFalse(any(f.locked for f in fields.values()))
+        mg.edit_set(fl, ["safe_rooms", 1, "what"], "a karaoke bar")
+        mg.edit_set(fl, ["safe_rooms", 1, "bearing"], 100)
+        mg.edit_set(fl, ["safe_rooms", 1, "km"], 90)
+        md = mg.redraw_floor(res).markdown
+        self.assertIn("2 in R3W2 (90 km E)", md)
+        head = next(ln for ln in md.split("\n") if ln.startswith("#### R3W2 ("))
+        self.assertIn("SAFE ROOM", head)
+        self.assertIn("- **Safe room 2:** a karaoke bar, 90 km E of the starting structure.", md)
+
+
+class CrewLevelTest(unittest.TestCase):
+    """A floor is written for the books' crawlers, and a DM's crew may be ahead
+    of them or behind. Given the crew's highest level as it arrives, every
+    level on the floor moves by its difference from the level the floor is
+    written for, written out here; nothing else about the floor changes. Carl
+    and Donut reach Floor 8 at about Level 70. Floor 10 is a race, with no mob
+    levels to move."""
+
+    BASE = {1: 1, 2: 10, 3: 13, 4: 27, 5: 41, 6: 47, 7: 63, 8: 70, 9: 81, 11: 100}
+
+    @staticmethod
+    def _beasts(res):
+        with mg.crew_levels(res.number, res.floor.crew_level):
+            return mg.floor_bestiary(res.floor)
+
+    @staticmethod
+    def _line(res):
+        return [ln for ln in res.markdown.split("\n") if ln.startswith("- **Crew level:**")]
+
+    @staticmethod
+    def _shape(res):
+        """The write-up down to its Bestiary, every number struck out."""
+        text = "\n".join(ln for ln in res.markdown.split("\n")
+                         if not ln.startswith("- **Crew level:**"))
+        return re.sub(r"[\d,.]+", "#", text.split("## Bestiary")[0])
+
+    def test_every_floor_says_what_it_is_written_for(self):
+        for n in mg.FLOORS:
+            self.assertEqual(mg.crew_base(n), self.BASE.get(n), f"floor {n}")
+            self.assertEqual("crew" in mg.FLOOR_OPTIONS[n], n in self.BASE, f"floor {n}")
+
+    def test_every_level_moves_by_the_difference(self):
+        for n, base in self.BASE.items():
+            for by in (12, -5):
+                if base + by < 1:
+                    continue
+                where = f"floor {n}, {by:+d}"
+                plain = mg.generate(n, "small", 7)
+                moved = mg.generate(n, "small", 7, crew=base + by)
+                self.assertEqual(plain.floor.crew_level, None, where)
+                self.assertEqual(moved.floor.crew_level, base + by, where)
+                self.assertEqual(self._line(plain), [], where)
+                line, = self._line(moved)
+                self.assertIn(f"arrives at Level {base + by}. The floor is written for Level "
+                              f"{base}", line, where)
+                was, now = self._beasts(plain), self._beasts(moved)
+                self.assertTrue(was, where)
+                self.assertEqual([(b.name, b.where, b.tier, b.kind) for b in was],
+                                 [(b.name, b.where, b.tier, b.kind) for b in now], where)
+                # Floor 2's lowest mobs are Level 2: one level down is all it has.
+                shift = -1 if (n, by) == (2, -5) else by
+                if shift == by:
+                    self.assertIn(f"every level on it is {abs(by)} {'higher' if by > 0 else 'lower'}.",
+                                  line, where)
+                for a, b in zip(was, now):
+                    # What a dead mob leaves behind on Floor 4 is newly hatched,
+                    # whoever is on the train.
+                    want = 0 if n == 4 and a.band[0] <= 2 else shift
+                    self.assertEqual((b.level - a.level, b.band[0] - a.band[0], b.band[1] - a.band[1]),
+                                     (want, want, want), f"{where}: {a.name}")
+                # The same floor: its text but for the numbers, and its maps.
+                self.assertEqual(self._shape(plain), self._shape(moved), where)
+                self.assertEqual([s for s, _ in plain.svgs], [s for s, _ in moved.svgs], where)
+
+    def test_a_crew_at_the_floors_own_level_changes_nothing(self):
+        for n, base in self.BASE.items():
+            plain, same = mg.generate(n, "small", 5), mg.generate(n, "small", 5, crew=base)
+            line, = self._line(same)
+            self.assertIn("its levels are as written", line, f"floor {n}")
+            self.assertEqual(same.markdown.replace(line + "\n", ""), plain.markdown, f"floor {n}")
+            self.assertEqual(same.svgs, plain.svgs, f"floor {n}")
+
+    def test_floor_8_for_a_crew_at_100(self):
+        plain = mg.generate(8, "medium", 42, images=False).floor
+        res = mg.generate(8, "medium", 42, crew=100, images=False)
+        fl, md = res.floor, res.markdown
+
+        def levels(f):
+            regions = [f.zones, f.phase2.region.zones, f.no_key.region.zones]
+            return ([z.level_range for zs in regions for z in zs],
+                    [x for zs in regions for z in zs for x in (z.legendary_level, z.unique_level) if x],
+                    [d.level for d in f.deckmasters], f.keymaster_level,
+                    [b.levels for b in f.race_home.at_your_door],
+                    [h.levels for h in f.no_key.holders], [b.levels for b in f.no_key.with_you])
+        was, now = levels(plain), levels(fl)
+        self.assertEqual(now, mg._moved(was, 30))
+        self.assertEqual((was[2], was[3]), ([40, 45, 50, 55, 60, 65, 70, 75, 80][:len(was[2])], 85))
+        self.assertTrue(all(was[i] for i in (0, 1, 2, 4, 5)))
+        for said in ("every level on it is 30 higher.", "Ring 1 mobs L70–80, ring 2 L80–92, ring 3 L92–105.",
+                     "Ten numbered deckmasters seed it, Level 70 to 110.", "| KM | 115 |",
+                     "one on the leaderboard (level 111, "):
+            self.assertIn(said, md)
+        lo, hi = mg.shopkeeper_levels(8)
+        self.assertIn(f"**Shopkeepers** here are level {lo + 30}–{hi + 30}.", md)
+
+    def test_levels_stop_at_1(self):
+        # Floor 3 is written for Level 13 and its lowest mobs are Level 8.
+        res = mg.generate(3, "small", 7, crew=2)
+        line, = self._line(res)
+        self.assertIn("every level on it is 7 lower. That's as far down as it goes: its lowest "
+                      "mobs are Level 1.", line)
+        self.assertEqual(min(b.band[0] for b in self._beasts(res)), 1)
+        self.assertIn("- **Wilderness mob levels:** 1–13 ", res.markdown)
+        # Floor 1's are Level 1 as written.
+        res = mg.generate(1, "small", 7, crew=1)
+        self.assertEqual(res.markdown.replace(self._line(res)[0] + "\n", ""),
+                         mg.generate(1, "small", 7).markdown)
+
+    def test_the_floors_own_settings_are_put_back(self):
+        def settings():
+            return mg._to_data([mg.FLOOR_CFG, mg.FLOOR3_CFG, mg.FLOOR4_CFG, mg.FLOOR6_CFG, mg.FLOOR7_CFG,
+                                mg.FLOOR8_CFG, mg.WITHDRAWAL, mg.GHOUL_STATIONS, mg.SUPPLIERS4])
+        before = settings()
+        for n in (3, 4, 7, 8):
+            mg.generate(n, "small", 3, crew=self.BASE[n] + 25, images=False)
+            self.assertEqual(settings(), before, f"floor {n}")
+        with self.assertRaises(mg.MapgenError):     # a build that fails part-way
+            mg.generate(8, "small", 3, crew=100, place="Atlantis")
+        self.assertEqual(settings(), before)
+        self.assertEqual(mg._CREW, {"floor": None, "shift": 0, "depth": 0})
+        # And the next floor built is its own self.
+        self.assertEqual(mg.generate(8, "small", 3).markdown, mg.generate(8, "small", 3).markdown)
+
+    def test_a_floor_file_and_a_redraw_keep_the_crews_level(self):
+        for n in (1, 4, 6, 7, 8, 11):
+            res = mg.generate(n, "small", 9, crew=self.BASE[n] + 17)
+            again = mg.render_floor_data(json.loads(json.dumps(mg.floor_file_data(res))))
+            self.assertEqual(again.floor.crew_level, self.BASE[n] + 17, f"floor {n}")
+            self.assertEqual((again.markdown, again.svgs), (res.markdown, res.svgs), f"floor {n}")
+            drawn = mg.redraw_floor(res)
+            self.assertEqual((drawn.markdown, drawn.svgs), (res.markdown, res.svgs), f"floor {n}")
+        # A region dealt again on a changed pick is dealt at the crew's level.
+        res = mg.generate(8, "medium", 42, crew=100)
+        res.floor.phase2.choice = "2"
+        want = mg.generate(8, "medium", 42, crew=100, phase2="2")
+        self.assertEqual(mg.redraw_floor(res).markdown, want.markdown)
+        # The level a floor was built for is shown in the edit panel, not changed there.
+        names = {f.key: f for f in mg.edit_fields(res.floor)}
+        self.assertTrue(names["crew_level"].locked)
+
+    def test_what_is_refused(self):
+        for kw, said in (({"floor": 10, "crew": 90}, "floor 10 has no mob levels"),
+                         ({"floor": 8, "crew": 0}, "crew level must be from 1 to 999"),
+                         ({"floor": 8, "crew": 1000}, "crew level must be from 1 to 999")):
+            with self.assertRaises(mg.MapgenError) as e:
+                mg.generate(size="small", seed=1, **kw)
+            self.assertIn(said, str(e.exception))
+
+
 class SettlementAreaTest(unittest.TestCase):
     """On Floors 3 and 6 a settlement takes up part of its cell, and the rest is
     wilderness: a mob of its own, levelled by its distance from the hub as a
@@ -4626,13 +5671,310 @@ class Floor7Test(unittest.TestCase):
     measured by distance, walked at 5 km/h (3 mph). Threat 0 is an empty tube
     that runs about half the floor, 1 a puzzle gate, 2 ordinary mobs on a hike,
     3 a corridor of elites, 4 mobs and a lot of traps, 5 to 9 a boss from
-    borough up, whose corridor reopens when the boss or the party is dead.
-    Tubes are one way and their labels plain; the lower the threat, the fewer
-    parties a tube takes. Mobs and bosses are Floors 1 and 2's."""
+    neighborhood up to the floor's own, whose corridor reopens a while after
+    the boss or the party is dead. Bosses climb row by row: the chute and the
+    first rows neighborhood or borough, the middle borough to county, the last
+    city to the floor's own; a row repeats a tier only once it has used every
+    one it can. Mobs climb too: Level 45 to 55 out of the chute, 66 to 78 out
+    of the last row, elites 8 higher. Tubes are one way and their labels plain;
+    the lower the threat, the fewer parties a tube takes. Every tube stays shut
+    behind a party, an hour for a zero tube up to 12 for the floor's own boss,
+    and from the middle or the back of the pack a fight or a boss corridor is
+    sometimes shut on arrival. The janitor mob is a swarm: it comes down the
+    chute at hour 12 and goes down every tube at once at half the pace, each
+    tube's mouth holding it for the hours the tube stays shut, so its front is
+    at a hub by the shortest way in. It starts at Level 40 and grows 12 levels
+    a day, 2 for a boss left dead and 5 for a crawler eaten; a quarter of its
+    health breaks it off a party for 3 hours, and nothing kills it. Mobs and bosses are Floors
+    1 and 2's."""
 
     SIZES = {"small": (3, 5, 6), "medium": (5, 7, 9), "large": (7, 9, 12)}
     USES = {0: 1, 1: 2, 2: 3, 3: 4, 4: 5}
-    TIERS = {5: "borough", 6: "city", 7: "county", 8: "state", 9: "country"}
+    TIERS = {5: "neighborhood", 6: "borough", 7: "city", 8: "county", 9: "floor"}
+    # The boss corridors a row may hold, by its stage of the course: the chute
+    # and row 1 always the first, then the course in thirds.
+    STAGES = ([5, 6], [6, 7, 8], [7, 8, 9])
+    HOLD = {0: 1, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 8, 8: 10, 9: 12}
+    CLIMB = ((45, 55), (66, 78))
+    SHUT = {"front": 0.0, "middle": 0.2, "back": 0.4}
+
+    def test_mobs_climb_row_by_row(self):
+        """A tube's mobs are in its row's band, which runs from under the party
+        (65 to 73) out of the chute to over it out of the last row."""
+        self.assertEqual(mg.FLOOR7_CFG["mob_climb"], self.CLIMB)
+        bonus = mg.FLOOR7_CFG["elite_bonus"]
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            self.assertEqual(mg.row_band(0, fl.times), self.CLIMB[0], where)
+            self.assertEqual(mg.row_band(fl.times - 1, fl.times), self.CLIMB[1], where)
+            bands = [mg.row_band(leg, fl.times) for leg in range(fl.times)]
+            self.assertEqual(bands, sorted(bands), where)
+            self.assertEqual(len(set(bands)), len(bands), f"{where}: every row a step up")
+            for h in fl.hubs:
+                lo, hi = bands[h.leg]
+                for t in h.tubes:
+                    if t.mob:
+                        up = bonus if t.threat == 3 else 0
+                        a, b = t.level_range
+                        self.assertTrue(lo + up <= a < b <= hi + up, f"{where} {h.label}: {a}-{b}")
+                if h.leg:
+                    self.assertIn(f"Mobs in this row's tubes: Level {lo}–{hi}, and its elites "
+                                  f"{lo + bonus}–{hi + bonus}.", md, where)
+            self.assertIn("Mobs climb with the course too: Level 45–55 in the tubes out of the "
+                          "chute, 66–78 in the ones out of the last row, and an elite "
+                          "corridor's run 8 higher.", md, where)
+        ordinary, leader = mg.MOB_BUILDS["party_levels"]["7"]
+        self.assertLess(self.CLIMB[0][1], ordinary)
+        self.assertGreater(self.CLIMB[1][1], leader)
+
+    def test_every_tube_shuts_behind_a_party(self):
+        """The higher the threat, the longer."""
+        self.assertEqual(mg.FLOOR7_CFG["hold"], self.HOLD)
+        self.assertEqual(list(self.HOLD.values()), sorted(self.HOLD.values()))
+        for (size, seed), res in self.floors.items():
+            md = res.markdown
+            for h in res.floor.hubs:
+                part = self._section(md, h)
+                for t in h.tubes:
+                    where = f"{size} seed {seed} {h.label} Lv {t.threat}"
+                    self.assertEqual(mg.tube_hold(t), self.HOLD[t.threat], where)
+                    said = (f"it stays shut {self.HOLD[t.threat]} h after the boss or the party is "
+                            f"dead, then the boss respawns and it opens" if t.boss else
+                            f"{t.uses} use{'' if t.uses == 1 else 's'}, shut {self.HOLD[t.threat]} h "
+                            f"behind each")
+                    self.assertIn(f"{said}; janitors in at hour ", part, where)
+            for level, hold in self.HOLD.items():
+                if level < 5:
+                    self.assertTrue(re.search(rf"^[|] {level} [|] .+ [|] {hold} h [|] [0-9] [|]$", md, re.M), level)
+            self.assertIn("| 5, 6, 8, 10, 12 h by tier, from the end of the fight |", md)
+
+    def test_the_janitors_clock(self):
+        """Down the chute at hour 12, then every tube at once: into a tube when
+        its mouth has held them its shut hours, out after twice its hours at
+        pace, and at a hub by the first tube to get them there."""
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            clock = mg.swarm_clock(fl)
+            self.assertEqual(clock["Start"], 12, where)
+            best = {}
+            for h in fl.hubs:
+                part = self._section(md, h)
+                for t in h.tubes:
+                    went_in = clock[h.label] + self.HOLD[t.threat]
+                    came_out = went_in + 2 * mg.tube_hours(t)
+                    self.assertEqual(mg.tube_swarm(fl, h, t), (went_in, came_out), where)
+                    self.assertIn(f"; janitors in at hour {went_in}, out at hour {came_out}.", part, where)
+                    best[t.to] = min(best.get(t.to, came_out), came_out)
+                if h.leg:
+                    late = ", after the floor has ended" if clock[h.label] >= fl.days * 24 else ""
+                    self.assertIn(f"- **Janitors:** their front is here at hour {clock[h.label]} "
+                                  f"(day {clock[h.label] // 24 + 1}{late}).", part, where)
+                else:
+                    self.assertIn("- **Janitors:** down the chute at hour 12.", part, where)
+            for label, hour in best.items():
+                self.assertEqual(clock[label], hour, f"{where} {label}")
+            rows = self._rows(fl)
+            first = [min(clock[h.label] for h in row) for row in rows] + [clock["Exit"]]
+            self.assertEqual(first, sorted(set(first)), f"{where}: row by row")
+            self.assertLess(clock["Exit"], fl.days * 24, f"{where}: there before the floor ends")
+            svg = dict(mg.floor_svgs(fl))[""]
+            for label, hour in clock.items():
+                self.assertIn(f">janitors: hour {hour}<", svg, f"{where} {label}")
+            self.assertEqual(svg.count(">janitors: hour "), len(clock), where)
+
+    def test_a_corridor_can_be_shut_on_arrival(self):
+        """From the front of the pack nothing is; from the middle or the back a
+        fight or a boss corridor sometimes has a party in it, and opens in no
+        more hours than it stays shut. A slow tube never is."""
+        self.assertEqual(mg.FLOOR7_CFG["shut_chance"], self.SHUT)
+        share = {}
+        for position, odds in self.SHUT.items():
+            shut = fights = 0
+            for seed in range(1, 31):
+                res = mg.generate(7, "medium", seed, images=False)
+                fl = res.floor
+                fl.position = position
+                waits = {}
+                for h in fl.hubs:
+                    for k, t in enumerate(h.tubes):
+                        wait = mg.tube_shut(fl, h, t)
+                        waits[h.label, k] = wait
+                        self.assertTrue(0 <= wait <= self.HOLD[t.threat], f"{position} seed {seed}")
+                        if t.threat < 3:
+                            self.assertEqual(wait, 0, f"{position} seed {seed}: a slow tube shut")
+                        else:
+                            fights += 1
+                            shut += wait > 0
+                        self.assertFalse(wait and mg.tube_closed(fl, h, t))
+                if seed < 4:
+                    again = mg.redraw_floor(res)
+                    count = sum(1 for w in waits.values() if w)
+                    self.assertEqual(again.markdown.count("**Shut when you arrive: a party went in "
+                                                          "ahead of you, and it opens in "), count)
+                    self.assertEqual(len(re.findall(r"  shut \d+h  ", dict(again.svgs)[""])), count)
+                    for h in fl.hubs:
+                        for k, t in enumerate(h.tubes):
+                            if waits[h.label, k]:
+                                self.assertIn(f"it opens in {waits[h.label, k]} h.**",
+                                              self._section(again.markdown, h))
+                    self.assertEqual("Now and then a fight or a boss corridor is shut" in again.markdown,
+                                     odds > 0, position)
+            share[position] = shut / fights
+            self.assertAlmostEqual(share[position], odds, delta=0.05, msg=position)
+        self.assertEqual(share["front"], 0)
+
+    def test_a_zero_tubes_far_end_is_usually_the_janitors_first(self):
+        """Walk a zero tube and the hub it comes out in has mostly been theirs
+        for a long time; but not always, where no faster tube leads there."""
+        theirs = clear = 0
+        for res in self.floors.values():
+            fl = res.floor
+            clock = mg.swarm_clock(fl)
+            for t in fl.hubs[0].tubes:
+                if t.threat == 0:
+                    theirs += clock[t.to] < mg.tube_hours(t)
+                    clear += clock[t.to] >= mg.tube_hours(t)
+        self.assertTrue(theirs and clear, (theirs, clear))
+
+    def test_the_janitor_mob(self):
+        """One a floor, from the bank: a swarm, Level 40 and growing 12 a day, in
+        the summary, in its own section before the course with its health by
+        day, in the Bestiary as a mob, and on the map."""
+        cfg = mg.FLOOR7_CFG["pursuer"]
+        self.assertEqual(cfg, {"level": 40, "per_day": 12, "head_start": 12, "pace": 0.5,
+                               "signs_at": 4, "break": 0.25, "rally": 3, "fed_boss": 2,
+                               "fed_crawler": 5, "points": 9})
+        names = [p["name"] for p in mg.PURSUERS]
+        self.assertEqual(len(set(names)), len(names))
+        self.assertGreaterEqual(len(names), 8)
+        for p in mg.PURSUERS:
+            self.assertEqual(set(p), {"name", "form", "tell", "caught", "shake"}, p["name"])
+            self.assertTrue(all(v.strip() for v in p.values()), p["name"])
+            self.assertFalse(p["form"].endswith("."), p["name"])
+            for key in ("tell", "caught", "shake"):
+                self.assertTrue(p[key].endswith("."), f"{p['name']}: {key}")
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            p = fl.pursuer
+            bank = next(x for x in mg.PURSUERS if x["name"] == p.name)
+            self.assertEqual((p.form, p.tell, p.caught, p.shake),
+                             (bank["form"], bank["tell"], bank["caught"], bank["shake"]), where)
+            self.assertEqual((p.level, p.head_start), (40, 12), where)
+            clock = mg.swarm_clock(fl)
+            self.assertIn(f"- **Janitor mob:** {p.name} (Level 40, and growing): a swarm that comes "
+                          f"down the chute at hour 12 and fills every tube. Its front is at the exit "
+                          f"portals by hour {clock['Exit']}. See [The Janitors](#the-janitors).", md, where)
+            self.assertLess(md.index("## The Janitors"), md.index("## The Course"), where)
+            part = md[md.index("## The Janitors"):md.index("## The Course")]
+            for line in (f"- **What it is:** {p.name}: {p.form}. A janitor mob, Level 40 when it "
+                         f"starts; one mob with one health bar, however many tubes it's in. Nothing "
+                         f"kills it.",
+                         "- **Its clock:** it comes down the chute at hour 12 and goes down every "
+                         "tube at once,",
+                         "It moves at half the pace (2.5 km/h) and never stops.",
+                         "- **Behind the front:** everything the front has passed is the swarm.",
+                         f"and at the exit portals by hour {clock['Exit']},",
+                         f"- **Signs:** {p.tell} The party notices when the front is 4 hours off or "
+                         f"less.",
+                         f"- **In it:** {p.caught}",
+                         "- **Breaking out:** take a quarter of its health off it and it falls back "
+                         "from round you for 3 hours, then closes in again.",
+                         "- **Safe rooms:** it can't come into a safe room, a club or a guild hall,",
+                         "- **It feeds:** it grows 12 levels a day on what the race leaves behind.",
+                         "2 levels for every boss left dead in its corridor, and 5 for every crawler "
+                         "it eats.",
+                         f"- **Shaking it:** {p.shake}",
+                         "it doesn't follow through the exit portals, and that's the only end it has."):
+                self.assertIn(line, part, where)
+            days = mg.pursuer_days(fl)
+            self.assertEqual([(d, lv) for d, lv, _ in days],
+                             [(d, 40 + 12 * (d - 1)) for d in range(1, fl.days + 1)], where)
+            healths = [hp for _, _, hp in days]
+            self.assertEqual(healths, sorted(set(healths)), f"{where}: harder to break every day")
+            for d, lv, hp in days:
+                self.assertIn(f"| {d} | {lv} | {hp:,} |", part, where)
+                self.assertEqual(hp, round(mg.pursuer_health(p, lv) / 4), where)
+            beast = next(b for b in mg.floor_bestiary(fl) if b.name == p.name)
+            self.assertEqual((beast.level, beast.tier, beast.where, beast.poor),
+                             (40, "mob", "every tube, behind the race", ""), where)
+            self.assertEqual(beast.hp, mg.pursuer_health(p, 40), where)
+            self.assertEqual(sum(beast.stats.values()), 5 * mg.MOB_BUILDS["base"] + 9 * 40, where)
+            self.assertIn(f"Janitors: {p.name} (Level 40, and growing), a swarm in every tube from "
+                          f"hour 12.", dict(mg.floor_svgs(fl))[""])
+        seen = {mg.generate(7, "small", seed, images=False).floor.pursuer.name for seed in range(1, 60)}
+        self.assertEqual(seen, set(names), "every swarm comes up")
+
+    def test_the_janitor_mob_is_dealt_on_its_own(self):
+        """Nothing else on the floor moved, and a floor file from before it gets
+        the one a fresh build of its seed would."""
+        res = mg.generate(7, "medium", 4242, images=False)
+        base = mg.Generator7("medium", 4242, None).build()
+        bare = dataclasses.replace(res.floor, pursuer=None, other_crawlers=[])
+        self.assertEqual(mg._to_data(bare), mg._to_data(base))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f7" + mg.FLOOR_FILE_SUFFIX)
+            mg.save_floor_file(res, path)
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            del data["data"]["pursuer"]
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            back = mg.open_floor_file(path)
+            self.assertEqual(back.markdown, res.markdown)
+            # One a DM has rewritten is kept, and its clock goes by its own start.
+            data["data"]["pursuer"] = dict(mg._to_data(res.floor.pursuer), name="The Long Walk",
+                                           level=60, head_start=30)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            mine = mg.open_floor_file(path)
+        self.assertIn("- **Janitor mob:** The Long Walk (Level 60, and growing): a swarm that comes "
+                      "down the chute at hour 30", mine.markdown)
+        self.assertEqual(mg.swarm_clock(mine.floor)["Exit"], mg.swarm_clock(res.floor)["Exit"] + 18)
+        self.assertIn("| 2 | 72 | ", mine.markdown)
+
+    def _stage(self, leg, times):
+        return self.STAGES[0 if leg < 2 else min(2, leg * 3 // times)]
+
+    def _stage_words(self, levels):
+        names = [self.TIERS[lv] for lv in levels]
+        return f"Lv {levels[0]}\u2013{levels[-1]} ({', '.join(names[:-1])} or {names[-1]})"
+
+    def test_bosses_climb_row_by_row(self):
+        """No city boss or above in the chute or row 1, and no neighborhood boss
+        past the first third. A row repeats a tier only once it has used every
+        one it can hold, and no hub offers the same tier twice."""
+        seen = set()
+        for (size, seed), res in self.floors.items():
+            fl, md, where = res.floor, res.markdown, f"{size} seed {seed}"
+            for row in self._rows(fl):
+                leg = row[0].leg
+                allowed = self._stage(leg, fl.times)
+                self.assertEqual(mg.boss_stage(leg, fl.times), allowed, f"{where} row {leg}")
+                levels = []
+                for h in row:
+                    mine = [t.threat for t in h.tubes if t.boss]
+                    self.assertEqual(len(mine), len(set(mine)), f"{where} {h.label}: a tier twice")
+                    levels += mine
+                tiers = {self.TIERS[lv] for lv in levels}
+                self.assertTrue(set(levels) <= set(allowed), f"{where} row {leg}: {levels}")
+                if leg < 2:
+                    self.assertFalse(tiers & {"city", "county", "floor"}, f"{where} row {leg}")
+                if allowed != self.STAGES[0]:
+                    self.assertNotIn("neighborhood", tiers, f"{where} row {leg}")
+                counts = collections.Counter(levels)
+                self.assertLessEqual(max(counts.values()) - min(counts[lv] for lv in allowed), 1,
+                                     f"{where} row {leg}: a tier came round again too soon: {levels}")
+                if leg:
+                    self.assertIn(f"### Row {leg}\n\nBoss corridors in this row: "
+                                  f"{self._stage_words(allowed)}.", md, where)
+                seen |= tiers
+            self.assertIn("Boss corridors climb with the course: Lv 5\u20136 (neighborhood or borough) ",
+                          md, where)
+        self.assertEqual(seen, set(self.TIERS.values()), "every tier comes up")
+        self.assertEqual(mg.boss_stages_text(9).split(": ", 1)[1].split(". ")[0],
+                         "Lv 5\u20136 (neighborhood or borough) from the chute to row 2; Lv 6\u20138 "
+                         "(borough, city or county) in rows 3 to 5; Lv 7\u20139 (city, county or "
+                         "floor) in rows 6 to 8")
 
     @classmethod
     def setUpClass(cls):
@@ -4772,8 +6114,7 @@ class Floor7Test(unittest.TestCase):
                 for t in h.tubes:
                     if t.threat < 5:
                         self.assertEqual(t.uses, self.USES[t.threat], f"{size} seed {seed} {h.label}")
-            self.assertIn("one party at a time; it reopens when the boss or the party is dead, and "
-                          "the boss respawns", res.markdown)
+            self.assertIn("| one party at a time; the boss respawns when it opens |", res.markdown)
 
     def test_mobs_and_bosses_are_floors_1_and_2s(self):
         tags = list(mg.FLOOR_MOB_TAGS["1"])
@@ -4903,7 +6244,8 @@ class Floor7Test(unittest.TestCase):
         self.assertIn("## Threat Levels", md)
         for level, uses in self.USES.items():
             self.assertTrue(re.search(rf"^\| {level} \| .+ \| {uses} \|$", md, re.M), level)
-        self.assertIn("| 5\u20139 | A boss, by tier: 5 borough, 6 city, 7 county, 8 state, 9 country.", md)
+        self.assertIn("| 5\u20139 | A boss, by tier: 5 neighborhood, 6 borough, 7 city, 8 county, "
+                      "9 floor.", md)
 
 
 class ShopsTest(unittest.TestCase):

@@ -135,7 +135,14 @@ function fillControls() {
   for (const f of meta.floors) floor.add(new Option(f.label, f.number));
   const saved = recall("floor");
   if (saved && meta.floors.some((f) => String(f.number) === saved)) floor.value = saved;
-  for (const r of meta.regions) $("region").add(new Option(r, r));
+  for (const r of meta.regions) {
+    $("region").add(new Option(r, r));
+    // Floor 8's starting places, under the folklore region each is in.
+    const group = document.createElement("optgroup");
+    group.label = r;
+    for (const p of meta.places[r]) group.append(new Option(p, p));
+    $("place").append(group);
+  }
   for (const f of meta.factions9) {
     $("winner").add(new Option(f, f));
     $("runner-up").add(new Option(f, f));
@@ -176,6 +183,8 @@ function syncFloor() {
     el.hidden = !on;
     shown += on;
   }
+  // What the floor is written for: every level on it moves by the difference.
+  $("crew").placeholder = f.crew_base ? `as written, for Level ${f.crew_base}` : "as written";
   $("no-options").hidden = shown > 0;
 }
 
@@ -193,7 +202,9 @@ async function generate() {
     const res = call("generate", {
       floor: f.number, size: $("size").value, seed: $("seed").value,
       days: f.options.includes("days") ? $("days").value : "",
+      crew: f.options.includes("crew") ? $("crew").value : "",
       scaling: $("scaling").value, region: $("region").value,
+      place: $("place").value, phase2: $("phase2").value, phase3: $("phase3").value,
       boss_stairs: $("boss-stairs").checked, stair_chance: $("stair-chance").value,
       borough_rate: $("borough-rate").value,
       warlords: $("warlords").value, wildcard: $("wildcard").checked,
